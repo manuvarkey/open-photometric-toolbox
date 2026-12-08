@@ -52,7 +52,7 @@ Built with **Tauri v2 + Vue 3 + Three.js + TypeScript**, it provides a native de
   - Independent A and B selectors for current documents, catalog entries, and files, with overlaid vector curves and comparison metrics.
 - **Standard Format Interoperability**:
   - **IES LM-63** (1986, 1991, 1995, 2002) and European **EULUMDAT** (`.ldt`) import, including Windows-1252 manufacturer files.
-  - IES export and LDT re-export preserve supported geometry and metadata. LDT export requires ten supplied LITG direct ratios; exporting IES-only data to LDT is unavailable until ratio generation has independent validation. Type A analysis and non-NONE IES tilt data are explicitly unsupported.
+  - IES export and LDT re-export preserve supported geometry and metadata. For sources without direct ratios, **Export LDT** offers estimates using the QLumEdit four-zone method and a selected nominal spacing-to-height ratio. See the [comparison with supplied ratios](docs/direct_ratio_investigation.md#qlumedit-and-the-sll-four-zone-method) for accuracy and LiTG 3.5 validation status. Type A analysis and non-NONE IES tilt data are explicitly unsupported.
 - **Automated Photometric Reports**:
   - Standalone HTML report export with embedded CSS and vector diagrams.
   - Isolated print-to-PDF generation free of application UI elements.

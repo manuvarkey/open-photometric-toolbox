@@ -1,6 +1,6 @@
 # Direct-ratio follow-up
 
-Status: **CU zone mapping and normalization repaired; automatic LiTG direct-ratio generation remains unvalidated.** This follows the planned core-only investigation, not a new UI feature or an approximate exporter.
+The CU zone mapping and normalization have been repaired. Export can now generate four-zone direct-ratio estimates with a user-selected nominal spacing-to-height ratio. LiTG 3.5 validation remains open.
 
 ## Confirmed CU defect and repair
 
@@ -37,4 +37,25 @@ The maximum absolute differences are 0.103774 and 0.089279, far beyond rounding 
 
 The [official LiTG 3.5 summary](https://www.litg.de/media/19228.3.5_Kurzfassung_Wirkunsgradverfahren) distinguishes point-source zonal multipliers from a linear-source strip method and specifies luminaire layout assumptions. The public summary lacks the detailed tables and worked cases. The full publication remains listed by the [publisher](https://www.litg.de/Weiterbildung/LiTG-Publikationen.html), ISBN 978-3-927787-01-8.
 
-Before implementation, obtain the applicable point/linear definitions, room dimensions and arrangement rules, normalization convention, multipliers/strip equations and independent worked numerical cases for the ten room indices. Then validate the algorithm separately before wiring it into serialization. Do not substitute IES coefficients, fit the manufacturer records, or write zeros for missing values. Imported LDT ratios remain preserved; sources without supplied ratios continue to receive the existing explicit export error.
+LiTG validation requires the point and linear source definitions, room dimensions and arrangement rules, normalization convention, multiplier and strip equations, and independent worked cases for the ten room indices.
+
+## QLumEdit and the SLL four-zone method
+
+The direct-flux calculation and supported spacing choices were taken from [QLumEdit’s `eulumdatcalculate.cpp`](https://github.com/cagrin/QLumEdit/blob/99961d23c9d24badd7179d5c175f415346353b38/sources/eulumdatcalculate.cpp) and independently identified in [SLL Code for Lighting (2012)](https://www.cibse.org/knowledge-research/knowledge-portal/archived-sll-code-for-lighting-2012-pdf), §12.3.3, equation 12.6 and [Table 12.8](https://www.scribd.com/document/532612444/LbXgPJB15ev). The published table gives GML2 = +0.026 at nominal spacing-to-height ratio 1.50 and room index 4.00, where QLumEdit uses −0.026. The toolbox uses the published value.
+
+For each room index, the method weights cumulative flux through 41.4°, 60°, 75.5° and 90°. The toolbox uses its existing flux integrator to evaluate every zone boundary and normalize by total emitted luminaire flux, following QLumEdit’s choice of denominator. QLumEdit stops each sum at the last sampled angle inside the zone and its coarse isotropic test expects a negative first ratio. Estimates in the toolbox are bounded by zero and the downward fraction of emitted flux. Zero-output data cannot produce estimates. The default spacing in the dialog is 1.00 and estimates require the user to confirm export.
+
+The table shows the maximum absolute difference across all ten room indices between estimates at nominal spacing 1.00 and ratios stored in six reference files. The settings used to generate the stored ratios are unknown.
+
+| Reference file | Maximum difference |
+| --- | ---: |
+| QLumEdit `floor_uplight.ldt` | 0.010728 |
+| QLumEdit `fluorescent_luminaire.ldt` | 0.024446 |
+| QLumEdit `projector.ldt` | 0.007536 |
+| QLumEdit `road_luminaire.ldt` | 0.022251 |
+| SPX/LEDiL ILYAD F TW 42° 2700K | 0.114617 |
+| SPX/LEDiL ILYAD F TW 61° 2700K | 0.109429 |
+
+All four [QLumEdit template files](https://github.com/cagrin/QLumEdit/tree/99961d23c9d24badd7179d5c175f415346353b38/sources/templates) imported. QLumEdit's editor labels Isym 3 rows starting at C90. The toolbox follows the documented EULUMDAT order beginning at C270 and wrapping through C0. The road template comparison uses the toolbox's interpretation. The manufacturer comparisons use the [same two SPX/LEDiL inputs as the IES zoning check](https://www.spx-lighting.com/telechargement/photometries_ldt_ilyad_f_tw/?tmstv=1667831848).
+
+QLumEdit also validates LDT fields and calculates light output ratio and downward flux fraction. The toolbox already validates record counts, angular order and numeric ranges and uses integrated flux for derived output ratios. Its parser also supports documented absolute lamp counts and Ityp 0. The reviewed QLumEdit calculation source contains the four-zone estimates and flux metrics. It provides no equations or benchmarks for IES CU, BUG, UGR, or goniometer conversion.

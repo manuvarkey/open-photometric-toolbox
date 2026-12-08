@@ -39,6 +39,7 @@ const ReportViewer = lazyTool(() => import("./components/ReportViewer.vue"));
 import RibbonToolbar from "./components/RibbonToolbar.vue";
 const ZonalLumensTable = lazyTool(() => import("./components/ZonalLumensTable.vue"));
 import { serializeEULUMDAT } from "./core/eulumdatConverter";
+import { DEFAULT_LDT_SPACING_TO_HEIGHT, type NominalSpacingToHeight } from "./core/eulumdatDirectRatios";
 import { serializeIES } from "./core/iesParser";
 import type { PhotometricData } from "./core/types";
 
@@ -120,6 +121,10 @@ const showEditorModal = ref(false);
 const showConverterModal = ref(false);
 const showNewLuminaireModal = ref(false);
 const showCatalogModal = ref(false);
+const showLdtExport = ref(false);
+const ldtSpacing = ref<NominalSpacingToHeight>(DEFAULT_LDT_SPACING_TO_HEIGHT);
+const ldtSpacingOptions = ([1, 1.25, 1.5] as const).map(value => ({ label: value.toFixed(2), value }));
+const dialogs = [showAboutModal, showEditorModal, showConverterModal, showNewLuminaireModal, showCatalogModal, showLdtExport];
 const selectedPolarPlane = ref<"all" | "max" | "0" | "90">("all");
 const selectedPlotMode = ref<"polar" | "cartesian">("polar");
 const uiScale = ref(1.0);
@@ -221,7 +226,7 @@ function navigateTabs(event: KeyboardEvent) {
 function dismissMenus(event: MouseEvent) {
   const target = event.target as HTMLElement;
   const clickedMenu = target.closest<HTMLDetailsElement>(".ribbon details, .display-menu");
-  const modalOpen = [showAboutModal, showEditorModal, showConverterModal, showNewLuminaireModal, showCatalogModal].some(state => state.value);
+  const modalOpen = dialogs.some(state => state.value);
   document.querySelectorAll<HTMLDetailsElement>(".ribbon details[open], .display-menu[open]").forEach(menu => {
     if (menu !== clickedMenu || (target.closest("button") && !modalOpen)) {
       const hadFocus = menu.contains(document.activeElement);
@@ -246,7 +251,7 @@ function handleShortcuts(event: KeyboardEvent) {
     }
   }
   if (event.key === "Escape") {
-    const modal = [showAboutModal, showEditorModal, showConverterModal, showNewLuminaireModal, showCatalogModal].find(state => state.value);
+    const modal = dialogs.find(state => state.value);
     if (modal) { modal.value = false; event.preventDefault(); return; }
     const menus = Array.from(document.querySelectorAll<HTMLDetailsElement>(".ribbon details[open], .display-menu[open]"));
     if (menus.length) {
@@ -343,18 +348,33 @@ async function handleFileInput(event: Event) {
 }
 
 // All photometric exports share native save/cancel/error behavior.
-async function saveDocument(format: "ies" | "ldt") {
-  if (!currentData.value) return;
+async function saveDocument(format: "ies" | "ldt", spacing?: NominalSpacingToHeight) {
+  const data = currentData.value;
+  if (!data) return;
   try {
-    const content = format === "ies" ? serializeIES(currentData.value) : serializeEULUMDAT(currentData.value);
+    const content = format === "ies" ? serializeIES(data) : serializeEULUMDAT(data, spacing);
     const name = await savePhotometricText(content, currentFileName.value, format);
-    if (name) statusMessage.value = isTauri() ? `Saved ${name}.` : `${format.toUpperCase()} download started.`;
+    if (name) {
+      const saved = isTauri() ? `Saved ${name}.` : `${format.toUpperCase()} download started.`;
+      statusMessage.value = spacing !== undefined
+        ? `${saved} Direct ratios estimated at nominal spacing-to-height ratio ${spacing.toFixed(2)}.`
+        : saved;
+    }
   } catch (error) {
     statusMessage.value = `Could not save ${format.toUpperCase()}: ${error instanceof Error ? error.message : String(error)}`;
   }
 }
 function saveFile() { return saveDocument("ies"); }
-function exportLDT() { return saveDocument("ldt"); }
+function exportLDT() {
+  if (!currentData.value) return;
+  if (currentData.value.eulumdat?.directRatios) return saveDocument("ldt");
+  ldtSpacing.value = DEFAULT_LDT_SPACING_TO_HEIGHT;
+  showLdtExport.value = true;
+}
+function exportLdtWithEstimates() {
+  showLdtExport.value = false;
+  return saveDocument("ldt", ldtSpacing.value);
+}
 
 // UI Scale Methods
 function setScale(scale: number) {
@@ -442,7 +462,7 @@ const dimensionsInfo = computed(() => {
 
 let dialogTrigger: HTMLElement | null = null;
 let dialogObserver: MutationObserver | undefined;
-watch([showAboutModal, showEditorModal, showConverterModal, showNewLuminaireModal, showCatalogModal], async (states, previous) => {
+watch(dialogs, async (states, previous) => {
   if (states.some(Boolean) && !previous.some(Boolean)) {
     dialogTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     await nextTick();
@@ -887,6 +907,23 @@ onBeforeUnmount(() => {
       @close="showCatalogModal = false"
     />
 
+    <div v-if="showLdtExport" class="modal-backdrop" @click.self="showLdtExport = false">
+      <div class="modal-dialog ldt-export-dialog" role="dialog" aria-modal="true" aria-labelledby="ldt-export-title" aria-describedby="ldt-export-description">
+        <div class="modal-header"><span id="ldt-export-title" class="modal-title">Export LDT with estimated direct ratios</span></div>
+        <div class="modal-body">
+          <p id="ldt-export-description">This source has no direct ratios. Export can estimate them using QLumEdit’s four-zone method. The estimates may differ from manufacturer data or LiTG 3.5 results.</p>
+          <div class="ldt-spacing-field">
+            <span>Nominal spacing-to-height ratio</span>
+            <ThemedSelect v-model="ldtSpacing" :options="ldtSpacingOptions" label="Nominal spacing-to-height ratio" />
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button class="modal-btn ldt-cancel-btn" @click="showLdtExport = false">Cancel</button>
+          <button class="modal-btn" @click="exportLdtWithEstimates">Export with estimates</button>
+        </div>
+      </div>
+    </div>
+
     <!-- About / Information Modal -->
     <div v-if="showAboutModal" class="modal-backdrop" @click.self="showAboutModal = false">
       <div class="modal-dialog about-modal" role="dialog" aria-modal="true" aria-label="About Open Photometric Toolbox">
@@ -1042,6 +1079,16 @@ onBeforeUnmount(() => {
   font-size: var(--text-size-ui);
   color: var(--text);
   margin-bottom: 6px;
+}
+
+.ldt-export-dialog { width: 460px; }
+.ldt-export-dialog p { margin: 0 0 12px; }
+.ldt-export-dialog .modal-footer,
+.ldt-spacing-field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.modal-btn.ldt-cancel-btn {
+  color: var(--text);
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line);
 }
 
 .about-hero {

@@ -1,4 +1,5 @@
 import { computePhotometrics } from "./calculations";
+import { estimateEulumdatDirectRatios, type NominalSpacingToHeight } from "./eulumdatDirectRatios";
 import { toTypeCData } from "./goniometerConversion";
 import { canonicalHorizontalAngles, createCandelaSampler, createFluxIntegrator } from "./photometricSampling";
 import type { EulumdatLampSet, EulumdatMetadata, PhotometricData } from "./types";
@@ -39,6 +40,21 @@ function checkAngles(angles: number[], field: string, maximum: number) {
     inRange(angles[i], 0, maximum, field);
     if (i > 0 && angles[i] <= angles[i - 1]) invalid(`${field} must be strictly increasing.`);
   }
+}
+
+function hasEulumdatGammaCoverage(angles: number[]): boolean {
+  return angles.length >= 2
+    && [0, 90].some(v => Math.abs(angles[0] - v) < EPSILON)
+    && [90, 180].some(v => Math.abs(angles.at(-1)! - v) < EPSILON);
+}
+
+export function eulumdatLuminousDimensions({ lengthMm, widthMm, heightsMm }: EulumdatMetadata["luminousArea"]) {
+  const circular = widthMm === 0 && lengthMm > 0;
+  return {
+    luminousLength: (circular ? -lengthMm : lengthMm) / 1000,
+    luminousWidth: (circular ? -lengthMm : widthMm) / 1000,
+    luminousHeight: Math.max(...heightsMm) / 1000,
+  };
 }
 
 /**
@@ -105,8 +121,7 @@ export function parseEULUMDAT(content: string, fileName = "luminaire.ldt"): Phot
   checkAngles(cAngles, "C angles", 360);
   checkAngles(verticalAngles, "gamma angles", 180);
   if (Math.abs(cAngles[0]) > EPSILON) invalid("the full C-angle list must start at 0°.");
-  if (![0, 90].some(v => Math.abs(verticalAngles[0] - v) < EPSILON)
-    || ![90, 180].some(v => Math.abs(verticalAngles.at(-1)! - v) < EPSILON)) {
+  if (!hasEulumdatGammaCoverage(verticalAngles)) {
     invalid("gamma angles must span 0°–90°, 0°–180°, or 90°–180°.");
   }
   if (dc > 0 && cAngles.some((a, i) => i > 0 && Math.abs(a - cAngles[i - 1] - dc) > EPSILON)) invalid("C-plane spacing disagrees with the angle list.");
@@ -159,10 +174,7 @@ export function parseEULUMDAT(content: string, fileName = "luminaire.ldt"): Phot
   });
   const lampCount = Math.abs(first.lampCount);
   const lumensPerLamp = first.lampCount < 0 ? -1 : first.totalFlux / lampCount;
-  const circular = widthMm === 0 && lengthMm > 0;
-  const luminousLength = (circular ? -lengthMm : lengthMm) / 1000;
-  const luminousWidth = (circular ? -lengthMm : widthMm) / 1000;
-  const luminousHeight = Math.max(...heightsMm) / 1000;
+  const { luminousLength, luminousWidth, luminousHeight } = eulumdatLuminousDimensions({ lengthMm, widthMm, heightsMm });
   const eulumdat: EulumdatMetadata = {
     typeIndicator, symmetry, bodyDimensionsMm, luminousArea: { lengthMm, widthMm, heightsMm },
     downwardFluxFraction, lightOutputRatio, conversionFactor, measurementTilt,
@@ -218,15 +230,18 @@ export function eulumdatAfterUniformEdit(original: PhotometricData, edited: Phot
 /**
  * Deterministic standard-order export. Compact IES symmetry is expanded to a
  * complete C grid (Isym 0); truly rotational one-plane data uses Isym 1.
- * Direct ratios must be measured/supplied: the IES CU approximation is not a
- * validated substitute for the LITG room-index values required by EULUMDAT.
+ * Keep source ratios when available. Otherwise estimate them for the exported
+ * Type C distribution using the QLumEdit/SLL four-zone method.
  */
-export function serializeEULUMDAT(source: PhotometricData): string {
-  const ratios = source.eulumdat?.directRatios;
-  if (!ratios || ratios.length !== 10 || ratios.some(r => !Number.isFinite(r) || r < 0 || r > 1)) {
-    throw new Error("Cannot export EULUMDAT: ten validated LITG direct ratios are required. This IES file does not contain them; open an LDT source with measured direct ratios. IES export remains available.");
+export function serializeEULUMDAT(source: PhotometricData, spacing?: NominalSpacingToHeight): string {
+  const suppliedRatios = source.eulumdat?.directRatios;
+  if (suppliedRatios && (suppliedRatios.length !== 10 || suppliedRatios.some(r => !Number.isFinite(r) || r < 0 || r > 1))) {
+    throw new Error("Cannot export EULUMDAT: the source must supply ten direct ratios between 0 and 1.");
   }
   const data = toTypeCData(source);
+  if (!suppliedRatios && spacing === undefined) {
+    throw new Error("Cannot export EULUMDAT: supply ten direct ratios or select a nominal spacing-to-height ratio to estimate them.");
+  }
   const sample = createCandelaSampler(data);
   const metadata = data.eulumdat;
   const conversionFactor = metadata?.conversionFactor ?? 1;
@@ -234,6 +249,13 @@ export function serializeEULUMDAT(source: PhotometricData): string {
   const horizontalAngles = rotational ? [0] : canonicalHorizontalAngles(data).filter(c => c < 360 - EPSILON);
   if (horizontalAngles[0] !== 0) throw new Error("Cannot export EULUMDAT: Type C grid must include C0.");
   checkAngles(data.verticalAngles, "gamma angles", 180);
+  if (!hasEulumdatGammaCoverage(data.verticalAngles)) {
+    throw new Error("Cannot export EULUMDAT: gamma angles must span 0°–90°, 0°–180°, or 90°–180°.");
+  }
+  if (horizontalAngles.length > MAX_ANGLES || data.verticalAngles.length > MAX_ANGLES
+    || horizontalAngles.length * data.verticalAngles.length > MAX_VALUES) {
+    throw new Error("Cannot export EULUMDAT: the angle grid exceeds the supported LDT table size.");
+  }
   const toMm = data.unitsType === 1 ? 304.8 : 1000;
   const circular = data.luminousLength < 0 || data.luminousWidth < 0;
   const areaLength = Math.abs(data.luminousLength * toMm);
@@ -244,15 +266,18 @@ export function serializeEULUMDAT(source: PhotometricData): string {
   const body = metadata?.bodyDimensionsMm ?? [areaLength, areaWidth, areaHeight];
   const originalLamp = metadata?.lampSets[0];
   const absolute = data.lumensPerLamp <= 0;
-  const flux = absolute ? originalLamp?.totalFlux ?? data.calculated.totalLuminaireLumens : data.lumensPerLamp * data.lampCount;
+  const integrate = createFluxIntegrator(data, sample);
+  const ratios = suppliedRatios ?? estimateEulumdatDirectRatios(integrate, spacing);
+  const total = metadata ? data.calculated.totalLuminaireLumens : integrate();
+  const flux = absolute ? originalLamp?.totalFlux ?? total : data.lumensPerLamp * data.lampCount;
   if (!(flux > 0)) throw new Error("Cannot export EULUMDAT: a positive normalization flux is required.");
   const lampSets: EulumdatLampSet[] = [{
     lampCount: (absolute ? -1 : 1) * data.lampCount,
     lampType: data.keywords.LAMP ?? originalLamp?.lampType ?? "",
     totalFlux: flux, colorTemperature: originalLamp?.colorTemperature ?? "", colorRendering: originalLamp?.colorRendering ?? "", watts: data.inputWatts,
   }, ...(metadata?.lampSets.slice(1) ?? [])];
-  const total = data.calculated.totalLuminaireLumens;
-  const lightOutputRatio = metadata?.lightOutputRatio ?? (absolute ? 100 : data.calculated.efficiency);
+  const downward = metadata ? data.calculated.downwardLumens : integrate(0, 90);
+  const lightOutputRatio = metadata?.lightOutputRatio ?? (absolute ? 100 : 100 * total / flux);
   if (!Number.isFinite(lightOutputRatio) || lightOutputRatio < 0 || lightOutputRatio > 100 + EPSILON) {
     throw new Error("Cannot export EULUMDAT: light output ratio must be between 0% and 100%. Check the lamp lumens and intensity scale.");
   }
@@ -262,7 +287,7 @@ export function serializeEULUMDAT(source: PhotometricData): string {
     oneLine(data.keywords.TEST ?? ""), oneLine(data.keywords.LUMINAIRE ?? ""), oneLine(data.keywords.LUMCAT ?? ""),
     oneLine(data.fileName.replace(/\.(?:ies|ldt|txt)$/i, "") + ".ldt"), oneLine(data.keywords.DATE ?? metadata?.dateUser ?? ""),
     ...body.map(formatNumber), formatNumber(areaLength), formatNumber(areaWidth), ...areaHeights.map(formatNumber),
-    formatNumber(metadata?.downwardFluxFraction ?? (total > 0 ? 100 * data.calculated.downwardLumens / total : 0)),
+    formatNumber(metadata?.downwardFluxFraction ?? (total > 0 ? Math.min(100, 100 * downward / total) : 0)),
     formatNumber(Math.min(100, lightOutputRatio)), formatNumber(conversionFactor), formatNumber(metadata?.measurementTilt ?? 0), String(lampSets.length),
   ];
   for (const lamp of lampSets) lines.push(String(lamp.lampCount), oneLine(lamp.lampType), formatNumber(lamp.totalFlux), oneLine(lamp.colorTemperature), oneLine(lamp.colorRendering), formatNumber(lamp.watts));

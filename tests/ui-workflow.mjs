@@ -43,6 +43,17 @@ try{
  await p.getByText('Display',{exact:true}).click();await choose(p,'UI Scale','90%');await p.getByText('Scale: 90%',{exact:true}).waitFor();
  if(!await p.getByRole('combobox',{name:'UI Scale',exact:true}).isVisible())await p.getByText('Display',{exact:true}).click();
  await choose(p,'UI Scale','100%');await p.keyboard.press('Escape');
+ await p.getByRole('tab',{name:'File',exact:true}).click();await command(p,'Export LDT');
+ const ldtDialog=p.getByRole('dialog',{name:'Export LDT with estimated direct ratios'});await ldtDialog.waitFor();
+ await p.keyboard.press('Escape');await ldtDialog.waitFor({state:'detached'});
+ await command(p,'Export LDT');await ldtDialog.waitFor();await layout(p,'LDT export options');await choose(p,'Nominal spacing-to-height ratio','1.25');
+ const iesDownload=p.waitForEvent('download');await ldtDialog.getByRole('button',{name:'Export with estimates'}).click();
+ const iesDerivedLdt=await fs.readFile(await(await iesDownload).path(),'utf8');
+ const estimated=iesDerivedLdt.split(/\r?\n/).slice(32,42).map(Number);
+ assert.equal(estimated.length,10);assert.ok(estimated.every(r=>r>0&&r<1));
+ assert.match(await p.locator('.status-bar').innerText(),/Direct ratios estimated at nominal spacing-to-height ratio 1.25/);
+ checks.push('IES-to-LDT export offers spacing selection and confirms estimated ratios');
+ await p.getByRole('tab',{name:'Visualize',exact:true}).click();
  await p.locator('.app-container > input[type=file]').first().setInputFiles('tests/fixtures/ldt/symmetry-0.ldt');
  await p.waitForFunction(()=>document.querySelector('.file-name')?.textContent.includes('symmetry-0.ldt'));
  await choose(p,'View','2D Candela Plot');await choose(p,'Plot','Cartesian');await choose(p,'Plane','0° Transverse');
@@ -52,9 +63,36 @@ try{
   await p.mouse.move(point.x,point.y);assert.match(await cartesian.locator('.tooltip-text-primary').textContent(),new RegExp(`${angle}°: ${candela} cd`));
  }
  checks.push('Cartesian plot samples the opposite C-plane of an asymmetric luminaire');
- await p.locator('.app-container > input[type=file]').first().setInputFiles('tests/fixtures/ldt/symmetry-3.ldt');await p.waitForFunction(()=>document.querySelector('.file-name')?.textContent.includes('symmetry-3.ldt'));
+ const fixtureRecords=(await fs.readFile('tests/fixtures/ldt/symmetry-3.ldt','utf8')).trimEnd().split(/\r?\n/);
+ const alternateLamp=['2','Alternate lamp','1600','tw/6500','1B/86','32'];
+ fixtureRecords[25]='2';fixtureRecords.splice(32,0,...alternateLamp);
+ const setLdtInput=(name,text)=>p.locator('.app-container > input[type=file]').first().setInputFiles({name,mimeType:'text/plain',buffer:Buffer.from(text)});
+ await setLdtInput('symmetry-3.ldt',fixtureRecords.join('\n'));await p.waitForFunction(()=>document.querySelector('.file-name')?.textContent.includes('symmetry-3.ldt'));
  assert.match(await p.locator('.status-bar').innerText(),/symmetry-3.ldt/);
  await p.getByRole('tab',{name:'File',exact:true}).click();let download=p.waitForEvent('download');await command(p,'Export LDT');let text=await fs.readFile(await(await download).path(),'utf8');assert.match(text,/SYM-3/);checks.push('Native format dispatch and LDT re-export metadata');
+ const beforeGeometry=text.trimEnd().split(/\r?\n/);
+ await command(p,'Edit Luminaire');const ldtEditor=p.getByRole('dialog',{name:'Photometric File Editor'});await ldtEditor.waitFor();
+ const openingHeight=ldtEditor.getByLabel('Opening height C90',{exact:true});
+ assert.equal(await openingHeight.inputValue(),'20');
+ await openingHeight.fill('-1');await ldtEditor.getByRole('button',{name:'Apply',exact:true}).click();
+ assert.match(await ldtEditor.getByRole('alert').innerText(),/nonnegative/);
+ await openingHeight.fill('42.75');
+ await ldtEditor.getByLabel('Body length / diameter',{exact:true}).fill('420.5');
+ await ldtEditor.getByLabel('Lamp set 1 colour appearance / temperature',{exact:true}).fill('tw/6500');
+ await ldtEditor.getByLabel('Lamp set 1 colour rendering',{exact:true}).fill('1B/86');
+ await ldtEditor.getByRole('button',{name:'Apply',exact:true}).click();await ldtEditor.waitFor({state:'detached'});
+ download=p.waitForEvent('download');await command(p,'Export LDT');const geometryExport=await fs.readFile(await(await download).path(),'utf8');
+ const geometryRecords=geometryExport.trimEnd().split(/\r?\n/);
+ // The edit/save/reopen test pattern comes from QLumEdit's tst_ldtroundtrip.cpp.
+ const changedRecords=beforeGeometry.flatMap((record,index)=>record===geometryRecords[index]?[]:[index]);
+ assert.deepEqual(changedRecords,[12,18,29,30]);
+ assert.deepEqual(geometryRecords.slice(12,21),['420.5','250','80','200','100','10','42.75','30','40']);
+ assert.deepEqual(geometryRecords.slice(29,31),['tw/6500','1B/86']);
+ assert.deepEqual(geometryRecords.slice(32,38),alternateLamp);
+ await setLdtInput('geometry-edited.ldt',geometryExport);await p.waitForFunction(()=>document.querySelector('.file-name')?.textContent.includes('geometry-edited.ldt'));
+ await command(p,'Edit Luminaire');await ldtEditor.waitFor();assert.equal(await openingHeight.inputValue(),'42.75');
+ await ldtEditor.getByRole('button',{name:'Cancel',exact:true}).click();await ldtEditor.waitFor({state:'detached'});
+ checks.push('LDT geometry and lamp edits round trip with other records intact');
  download=p.waitForEvent('download');await command(p,'Save IES');let d=await download;assert.match(d.suggestedFilename(),/\.ies$/);text=await fs.readFile(await d.path(),'utf8');assert.match(text,/TILT=NONE/);
  await command(p,'Edit Luminaire');await p.getByRole('dialog').waitFor();await p.getByLabel('Candela Array Scale Factor',{exact:true}).fill('0.5');await p.getByRole('button',{name:'Apply',exact:true}).click();await p.getByRole('dialog').waitFor({state:'detached'});
  download=p.waitForEvent('download');await command(p,'Export LDT');text=await fs.readFile(await(await download).path(),'utf8');const editedRecords=text.split(/\r?\n/);assert.ok(Math.abs(Number(editedRecords[22])-(100*Math.PI-120)/10)<1e-7);assert.ok(Number(editedRecords[21])>79&&Number(editedRecords[21])<80);checks.push('Editor scaling refreshes LDT output ratio without stale normalization');
@@ -74,7 +112,24 @@ try{
  await choose(p,'Report Font Scale','120%');
  const paper=p.locator('.report-paper');assert.equal(await paper.evaluate(el=>getComputedStyle(el).fontSize),'13.2px');assert.equal(await paper.evaluate(el=>getComputedStyle(el).zoom),'1.5');
  await p.emulateMedia({media:'print'});assert.equal(await paper.evaluate(el=>getComputedStyle(el).zoom),'1');assert.equal(await paper.evaluate(el=>getComputedStyle(el).fontSize),'13.2px');await p.emulateMedia({media:'screen'});
- for(const type of ['Indoor','Roadway','Floodlight']){await p.getByRole('group',{name:'Report Type',exact:true}).getByRole('button',{name:type,exact:true}).click();download=p.waitForEvent('download');await p.getByRole('button',{name:'Export HTML Report',exact:true}).click();text=await fs.readFile(await(await download).path(),'utf8');assert.match(text,/DejaVu Serif/);assert.match(text,/--report-font-scale: 1\.2;/);assert.match(text,/<svg/);assert.doesNotMatch(text,/<script|<link[^>]+href=|report-preview-zoom/i);await p.pdf({path:output+'/'+type.toLowerCase()+'.pdf',format:'A4',printBackground:true});}
+ for(const type of ['Indoor','Roadway','Floodlight']){
+  await p.getByRole('group',{name:'Report Type',exact:true}).getByRole('button',{name:type,exact:true}).click();
+  download=p.waitForEvent('download');await p.getByRole('button',{name:'Export HTML Report',exact:true}).click();
+  text=await fs.readFile(await(await download).path(),'utf8');assert.match(text,/DejaVu Serif/);assert.match(text,/--report-font-scale: 1\.2;/);assert.match(text,/<svg/);assert.doesNotMatch(text,/<script|<link[^>]+href=|report-preview-zoom/i);
+  assert.match(text,/SYNTHETIC-NOT-FOR-DESIGN/);assert.match(text,/420\.5 × 250 × 80 mm/);
+  assert.match(text,/10 \/ 42\.75 \/ 30 \/ 40 mm/);assert.match(text,/tw\/6500/);assert.match(text,/1B\/86/);
+  assert.doesNotMatch(text,/Optical Testing Lab|2024-05-15/);
+  if(type==='Indoor'){
+   const expected=await p.evaluate(async()=>{
+    const {parseEULUMDAT}=await import('/src/core/eulumdatConverter.ts');
+    const room=parseEULUMDAT(await (await fetch('/tests/fixtures/ldt/symmetry-3.ldt')).text()).calculated.ugrTable.rows.find(row=>row.roomX===4&&row.roomY===8);
+    return room.crosswise.ugr70_50_20;
+   });
+   assert.equal(Number(await p.getByRole('row').filter({hasText:'Estimated UGR (Crosswise 4H×8H)'}).locator('td').last().innerText()),expected);
+  }
+  await p.pdf({path:output+'/'+type.toLowerCase()+'.pdf',format:'A4',printBackground:true});
+ }
+ checks.push('LDT report exports include edited geometry, lamp data and measurement report');
  // Manufacturer identifiers may contain long strings without spaces.
  const longMetadata=(await fs.readFile('tests/fixtures/ldt/symmetry-3.ldt','utf8')).replace('Test LED','Luminaire_Manufacturer_Model_'.repeat(8));
  await p.locator('input[type=file]').first().setInputFiles({name:'long-metadata.ldt',mimeType:'text/plain',buffer:Buffer.from(longMetadata)});await p.waitForFunction(()=>document.querySelector('.file-name')?.textContent.includes('long-metadata.ldt'));

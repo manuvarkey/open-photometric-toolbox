@@ -4,12 +4,13 @@ const { outputFiles } = await build({
     import assert from 'node:assert/strict';
     import { readFileSync } from 'node:fs';
     import { parseEULUMDAT, serializeEULUMDAT, eulumdatAfterUniformEdit } from './src/core/eulumdatConverter';
+    import { estimateEulumdatDirectRatios } from './src/core/eulumdatDirectRatios';
     import { computePhotometrics } from './src/core/calculations';
     import { parsePhotometric } from './src/core/photometricParser';
     import { convertPhotometric } from './src/core/goniometerConversion';
     import { createCandelaSampler } from './src/core/photometricSampling';
     import { parseIES, serializeIES } from './src/core/iesParser';
-    import { COMMERCIAL_DOWNLIGHT_IES } from './src/core/samples';
+    import { COMMERCIAL_DOWNLIGHT_IES, FLOODLIGHT_NEMA_IES } from './src/core/samples';
     const source = n => readFileSync('tests/fixtures/ldt/symmetry-'+n+'.ldt','utf8');
     const close = (a,b) => assert.ok(Math.abs(a-b) <= 1e-8*Math.max(1,Math.abs(b)), a+' != '+b);
     const expected = [[10,20,30,40],[10],[10,20,30,20],[10,20,10,40],[10,20,10,20]];
@@ -85,8 +86,40 @@ const { outputFiles } = await build({
     // Earlier application exports omitted three luminous heights. Never infer
     // shifted fields and silently produce a plausible but wrong luminaire.
     const shifted=source(0).split('\n');shifted.splice(18,3);assert.throws(()=>parseEULUMDAT(shifted.join('\n')),/Invalid EULUMDAT/);
-    assert.throws(()=>serializeEULUMDAT(parseIES(COMMERCIAL_DOWNLIGHT_IES)),/ten validated LITG direct ratios/);
-    const clipped=convertPhotometric(parseEULUMDAT(source(0)),2,5);assert.equal(clipped.eulumdat,undefined);assert.throws(()=>serializeEULUMDAT(clipped),/ten validated/);
+    const iesDownlight=parseIES(COMMERCIAL_DOWNLIGHT_IES);
+    assert.throws(()=>serializeEULUMDAT(iesDownlight),/select a nominal spacing-to-height ratio/);
+    for (const ies of [iesDownlight,parseIES(FLOODLIGHT_NEMA_IES)]) {
+      const exported=parseEULUMDAT(serializeEULUMDAT(ies,1));
+      assert.equal(exported.calculated.totalLuminaireLumens,ies.calculated.totalLuminaireLumens);
+      assert.equal(exported.eulumdat.directRatios.length,10);
+      assert.ok(exported.eulumdat.directRatios.every(r=>r>0&&r<1));
+      assert.notDeepEqual(parseEULUMDAT(serializeEULUMDAT(ies,1.25)).eulumdat.directRatios,exported.eulumdat.directRatios);
+    }
+    // Analytical isotropic cumulative fractions are (1 - cos(gamma)) / 2.
+    // QLumEdit's 90° grid case drops those fractions. A coarse grid must retain them.
+    const uniform={...original,eulumdat:undefined,verticalAngles:[0,90,180],horizontalAngles:[0],candela:[[50,50,50]]};
+    const expectedIsotropic=[.0794200804,.1080678477,.1351979597,.1643217870,.1890627952,
+      .2299138400,.2578948161,.2807537009,.3143569324,.3379700499];
+    const uniformExport=parseEULUMDAT(serializeEULUMDAT(uniform,1));
+    uniformExport.eulumdat.directRatios.forEach((r,i)=>close(r,expectedIsotropic[i]));
+    close(uniformExport.eulumdat.downwardFluxFraction,50);
+    close(uniformExport.eulumdat.lightOutputRatio,20*Math.PI);
+    const uniformScaled={...uniform,multiplier:.5};
+    assert.deepEqual(parseEULUMDAT(serializeEULUMDAT(uniformScaled,1)).eulumdat.directRatios,uniformExport.eulumdat.directRatios);
+    const uniformAbsolute={...uniform,lumensPerLamp:-1};
+    const absoluteExport=parseEULUMDAT(serializeEULUMDAT(uniformAbsolute,1.5));
+    close(absoluteExport.eulumdat.directRatios[8],.3214828824); // Positive GML2 at k=4, SHR=1.50.
+    close(absoluteExport.eulumdat.lampSets[0].totalFlux,200*Math.PI);
+    assert.equal(absoluteExport.eulumdat.lightOutputRatio,100);
+    assert.throws(()=>serializeEULUMDAT({...uniform,multiplier:0},1),/positive finite luminaire flux/);
+    assert.throws(()=>serializeEULUMDAT({...uniform,verticalAngles:[0,90,175]},1),/gamma angles must span/);
+    assert.ok(estimateEulumdatDirectRatios((_,end)=>Number(end>=90),1).slice(0,7).every(r=>r===0),'negative fits clamp to zero');
+    assert.equal(estimateEulumdatDirectRatios(()=>1,1.5)[8],1,'fits above measured downward flux clamp to that flux');
+    const uplight={...uniform,verticalAngles:[90,180],candela:[[50,50]]};
+    assert.deepEqual(parseEULUMDAT(serializeEULUMDAT(uplight,1)).eulumdat.directRatios,Array(10).fill(0));
+    const clipped=convertPhotometric(parseEULUMDAT(source(0)),2,5);assert.equal(clipped.eulumdat,undefined);assert.throws(()=>serializeEULUMDAT(clipped),/select a nominal spacing-to-height ratio/);
+    assert.notDeepEqual(parseEULUMDAT(serializeEULUMDAT(clipped,1)).eulumdat.directRatios,original.eulumdat.directRatios);
+    assert.deepEqual(parseEULUMDAT(serializeEULUMDAT(original,1.5)).eulumdat.directRatios,original.eulumdat.directRatios);
     const downOnly=parseEULUMDAT(source(0));downOnly.verticalAngles=downOnly.verticalAngles.slice(0,3);downOnly.numVerticalAngles=3;downOnly.candela=downOnly.candela.map(row=>row.slice(0,3));downOnly.calculated={...downOnly.calculated,upwardLumens:0};
     const typeB=convertPhotometric(downOnly,2,5);const exportedB=parseEULUMDAT(serializeEULUMDAT(typeB));assert.equal(exportedB.photometricType,1);const sampleB=createCandelaSampler(typeB),sampleExport=createCandelaSampler(exportedB);for(const c of [0,90,180,270])for(const g of [0,30,60,90])close(sampleB(g,c),sampleExport(g,c));
     assert.throws(()=>serializeEULUMDAT({...parseEULUMDAT(source(0)),photometricType:3}),/Type A/);

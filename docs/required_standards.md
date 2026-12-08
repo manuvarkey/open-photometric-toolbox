@@ -2,7 +2,7 @@
 
 Reference list checked against publisher listings on 26 November 2026. Priorities reflect this project's implementation and validation needs; not every listed publication is a formal standard or an immediate prerequisite.
 
-**LiTG Publication 3.5 is the immediate blocker for automatic IES-to-LDT direct-ratio generation.** The other references support independent validation or extension of calculations, file compatibility and reports.
+**LiTG Publication 3.5 remains necessary to verify LiTG-specific direct ratios.** An explicitly selected four-zone estimate is available for IES-to-LDT export. The other references support independent validation or extension of calculations, file compatibility and reports.
 
 ## Priority list
 
@@ -20,6 +20,7 @@ Reference list checked against publisher listings on 26 November 2026. Prioritie
 
 ## Additional references
 
+- **[SLL Code for Lighting (2012)](https://www.cibse.org/knowledge-research/knowledge-portal/archived-sll-code-for-lighting-2012-pdf)**, §12.3.3, equation 12.6 and Table 12.8. The four-zone method and spacing options were taken from the [QLumEdit project](https://github.com/cagrin/QLumEdit/blob/99961d23c9d24badd7179d5c175f415346353b38/sources/eulumdatcalculate.cpp) and cross-checked against this archived edition. The related harmonised European utilisation-factor method is described in Annex A of [EN 13032-2:2004](https://cdn.standards.iteh.ai/samples/7452/494d4ce6722c41b8bb41f4760379957a/SIST-EN-13032-2-2005.pdf#page=11).
 - **[CIE 040-1978](https://www.cie.co.at/publications/calculations-interior-lighting-basic-method)** and **[CIE 052-1982](https://cie.co.at/publications/calculations-interior-lighting-applied-method)** — European interior-lighting calculation methods.
 - **[EN 13032-2:2017](https://knowledge.bsigroup.com/products/light-and-lighting-measurement-and-presentation-of-photometric-data-of-lamps-and-luminaires-presentation-of-data-for-indoor-and-outdoor-work-places-1)** — European photometric data presentation and reporting.
 - **[ANSI/IES LM-35-20(R2023)](https://ies.org/individual-standards/)** — legacy floodlight photometry; its stated scope is HID and incandescent sources.

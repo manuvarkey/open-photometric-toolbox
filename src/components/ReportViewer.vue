@@ -137,6 +137,9 @@ const cx = 150;
 const cy = 150;
 const rMax = 120;
 const polarSvgPath = computed(() => polarPath(props.data, cx, cy, rMax));
+const ldt = computed(() => props.data.eulumdat);
+const ldtLamp = computed(() => ldt.value?.lampSets[0]);
+const ugrRoom = computed(() => props.data.calculated.ugrTable.rows.find(row => row.roomX === 4 && row.roomY === 8));
 </script>
 
 <template>
@@ -162,19 +165,19 @@ const polarSvgPath = computed(() => polarPath(props.data, cx, cy, rMax));
 
           <div class="luminaire-meta-box">
             <div class="meta-col">
-              <div><strong>Catalog:</strong> {{ data.keywords["LUMCAT"] || "Generic" }}</div>
-              <div><strong>Luminaire:</strong> {{ data.keywords["LUMINAIRE"] || "Architectural Luminaire" }}</div>
-              <div><strong>Manufacturer:</strong> {{ data.keywords["MANUFAC"] || "Unknown" }}</div>
+              <div><strong>Catalog:</strong> {{ data.keywords["LUMCAT"] || "—" }}</div>
+              <div><strong>Luminaire:</strong> {{ data.keywords["LUMINAIRE"] || "—" }}</div>
+              <div><strong>Manufacturer:</strong> {{ data.keywords["MANUFAC"] || "—" }}</div>
             </div>
             <div class="meta-col">
-              <div><strong>Lamp:</strong> {{ data.keywords["LAMP"] || "Integrated LED" }}</div>
+              <div><strong>Lamp:</strong> {{ data.keywords["LAMP"] || "—" }}</div>
               <div><strong>Input Watts:</strong> {{ data.inputWatts.toFixed(1) }} W</div>
-              <div><strong>Test Lab:</strong> {{ data.keywords["TESTLAB"] || "Optical Testing Lab" }}</div>
+              <div><strong>{{ ldt ? "Measurement report" : "Test lab" }}:</strong> {{ data.keywords[ldt ? "TEST" : "TESTLAB"] || "—" }}</div>
             </div>
             <div class="meta-col">
               <div><strong>Total Lumens:</strong> {{ data.calculated.totalLuminaireLumens.toLocaleString() }} lm</div>
               <div><strong>Luminous Efficacy:</strong> {{ data.calculated.efficacyLER }} lm/W</div>
-              <div><strong>Test Date:</strong> {{ data.keywords["DATE"] || "2024-05-15" }}</div>
+              <div><strong>{{ ldt ? "Date / user" : "Test date" }}:</strong> {{ data.keywords["DATE"] || "—" }}</div>
             </div>
           </div>
         </header>
@@ -209,6 +212,38 @@ const polarSvgPath = computed(() => polarPath(props.data, cx, cy, rMax));
               </tbody>
             </table>
           </div>
+        </section>
+
+        <section v-if="ldt" class="doc-section">
+          <div class="section-title">EULUMDAT Record Details</div>
+          <table class="report-table ldt-record-table">
+            <tbody>
+              <tr>
+                <th scope="row">Body dimensions (L × W × H)</th>
+                <td>{{ ldt.bodyDimensionsMm.join(" × ") }} mm</td>
+              </tr>
+              <tr>
+                <th scope="row">Luminous opening</th>
+                <td v-if="ldt.luminousArea.widthMm === 0 && ldt.luminousArea.lengthMm > 0">Ø {{ ldt.luminousArea.lengthMm }} mm</td>
+                <td v-else>{{ ldt.luminousArea.lengthMm }} × {{ ldt.luminousArea.widthMm }} mm</td>
+              </tr>
+              <tr>
+                <th scope="row">Opening heights (C0 / C90 / C180 / C270)</th>
+                <td>{{ ldt.luminousArea.heightsMm.join(" / ") }} mm</td>
+              </tr>
+              <tr v-if="ldtLamp?.colorTemperature || ldtLamp?.colorRendering">
+                <th scope="row">Lamp set 1</th>
+                <td>
+                  <div v-if="ldtLamp?.colorTemperature">Colour appearance / temperature {{ ldtLamp.colorTemperature }}</div>
+                  <div v-if="ldtLamp?.colorRendering">Colour rendering {{ ldtLamp.colorRendering }}</div>
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">Recorded photometry</th>
+                <td>Downward flux fraction {{ ldt.downwardFluxFraction.toFixed(2) }}% · Light output ratio {{ ldt.lightOutputRatio.toFixed(2) }}%</td>
+              </tr>
+            </tbody>
+          </table>
         </section>
 
         <!-- REPORT-SPECIFIC BODY SECTIONS -->
@@ -293,8 +328,8 @@ const polarSvgPath = computed(() => polarPath(props.data, cx, cy, rMax));
                 <tbody>
                   <tr><td>Spacing Criterion (Along 0°):</td><td class="text-right"><strong>{{ data.calculated.cuTable.spacingCriteria.along0 }}</strong></td></tr>
                   <tr><td>Spacing Criterion (Across 90°):</td><td class="text-right"><strong>{{ data.calculated.cuTable.spacingCriteria.across90 }}</strong></td></tr>
-                  <tr><td>Unified Glare Rating (Crosswise 4H×8H):</td><td class="text-right">{{ data.calculated.ugrTable.rows[4]?.crosswise.ugr70_50_20 || 16 }}</td></tr>
-                  <tr><td>Unified Glare Rating (Endwise 4H×8H):</td><td class="text-right">{{ data.calculated.ugrTable.rows[4]?.endwise.ugr70_50_20 || 15 }}</td></tr>
+                  <tr><td>Estimated UGR (Crosswise 4H×8H)</td><td class="text-right">{{ ugrRoom?.crosswise.ugr70_50_20 ?? "—" }}</td></tr>
+                  <tr><td>Estimated UGR (Endwise 4H×8H)</td><td class="text-right">{{ ugrRoom?.endwise.ugr70_50_20 ?? "—" }}</td></tr>
                 </tbody>
               </table>
             </section>
@@ -558,6 +593,9 @@ const polarSvgPath = computed(() => polarPath(props.data, cx, cy, rMax));
   color: #475569;
   font-weight: 600;
 }
+
+.ldt-record-table th { text-align: left; width: 42%; }
+.ldt-record-table td { overflow-wrap: anywhere; }
 
 .cu-report-table th,
 .cu-report-table td {

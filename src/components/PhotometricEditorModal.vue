@@ -2,9 +2,9 @@
 import { ref } from "vue";
 import AppIcon from "./AppIcon.vue";
 import ThemedSelect from "./ThemedSelect.vue";
-import { eulumdatAfterUniformEdit } from "../core/eulumdatConverter";
+import { eulumdatAfterUniformEdit, eulumdatLuminousDimensions } from "../core/eulumdatConverter";
 import { computePhotometrics } from "../core/calculations";
-import type { PhotometricData } from "../core/types";
+import type { EulumdatMetadata, PhotometricData } from "../core/types";
 
 const props = defineProps<{
   data: PhotometricData;
@@ -35,8 +35,25 @@ const luminousHeight = ref(props.data.luminousHeight);
 const unitsType = ref<1 | 2>(props.data.unitsType);
 
 const candelaScale = ref(1.0);
+const error = ref("");
+const ldt = props.data.eulumdat;
+const bodyDimensionsMm = ref<EulumdatMetadata["bodyDimensionsMm"]>(ldt ? [...ldt.bodyDimensionsMm] : [0, 0, 0]);
+const luminousArea = ref<EulumdatMetadata["luminousArea"]>(ldt
+  ? { ...ldt.luminousArea, heightsMm: [...ldt.luminousArea.heightsMm] }
+  : { lengthMm: 0, widthMm: 0, heightsMm: [0, 0, 0, 0] });
+const colorTemperature = ref(ldt?.lampSets[0]?.colorTemperature ?? "");
+const colorRendering = ref(ldt?.lampSets[0]?.colorRendering ?? "");
+const bodyAxes = ["Length / diameter", "Width", "Height"];
+const cPlanes = ["C0", "C90", "C180", "C270"];
 
 function handleApply() {
+  const { lengthMm, widthMm, heightsMm } = luminousArea.value;
+  if (ldt && [...bodyDimensionsMm.value, lengthMm, widthMm, ...heightsMm]
+    .some(value => !Number.isFinite(value) || value < 0 || value > Number.MAX_SAFE_INTEGER)) {
+    error.value = "Enter a finite, nonnegative value in millimetres for each LDT dimension.";
+    return;
+  }
+  error.value = "";
   const updatedKeywords = { ...props.data.keywords };
   for (const [key, value] of Object.entries({ LUMCAT: lumcat.value, LUMINAIRE: luminaire.value, MANUFAC: manufac.value, LAMP: lamp.value, TESTLAB: testlab.value, DATE: date.value })) {
     if (value) updatedKeywords[key] = value;
@@ -49,6 +66,12 @@ function handleApply() {
 
   const newMult = multiplier.value;
   const newWatts = inputWatts.value;
+  const dimensions = ldt ? eulumdatLuminousDimensions(luminousArea.value) : {
+    luminousLength: luminousLength.value,
+    luminousWidth: luminousWidth.value,
+    luminousHeight: luminousHeight.value,
+  };
+  const units = ldt ? 2 : unitsType.value;
 
   // Re-run computation engine
   const calculated = computePhotometrics(
@@ -59,10 +82,10 @@ function handleApply() {
     lumensPerLamp.value,
     newMult,
     newWatts,
-    luminousLength.value,
-    luminousWidth.value,
-    luminousHeight.value,
-    unitsType.value,
+    dimensions.luminousLength,
+    dimensions.luminousWidth,
+    dimensions.luminousHeight,
+    units,
     props.data.photometricType
   );
 
@@ -74,15 +97,29 @@ function handleApply() {
     inputWatts: newWatts,
     lumensPerLamp: lumensPerLamp.value,
     lampCount: lampCount.value,
-    luminousLength: luminousLength.value,
-    luminousWidth: luminousWidth.value,
-    luminousHeight: luminousHeight.value,
-    unitsType: unitsType.value,
+    ...dimensions,
+    unitsType: units,
     candela: newCandela,
     calculated,
   };
 
-  updatedData.eulumdat = eulumdatAfterUniformEdit(props.data, updatedData, scale);
+  const metadata = eulumdatAfterUniformEdit(props.data, updatedData, scale);
+  if (metadata) {
+    const [firstLamp, ...remainingLamps] = metadata.lampSets;
+    updatedData.eulumdat = {
+      ...metadata,
+      bodyDimensionsMm: [...bodyDimensionsMm.value],
+      luminousArea: { ...luminousArea.value, heightsMm: [...heightsMm] },
+      lampSets: [{
+        ...firstLamp,
+        lampCount: (lumensPerLamp.value <= 0 ? -1 : 1) * lampCount.value,
+        lampType: lamp.value,
+        watts: newWatts,
+        colorTemperature: colorTemperature.value.trim(),
+        colorRendering: colorRendering.value.trim(),
+      }, ...remainingLamps],
+    };
+  }
   emit("save", updatedData);
   emit("close");
 }
@@ -122,6 +159,16 @@ function handleApply() {
               <label for="editor-field-4">[LAMP] Lamp Description</label>
               <input id="editor-field-4" v-model="lamp" type="text" />
             </div>
+            <template v-if="ldt">
+              <div class="field">
+                <label for="ldt-lamp-colour">Lamp set 1 colour appearance / temperature</label>
+                <input id="ldt-lamp-colour" v-model="colorTemperature" type="text" />
+              </div>
+              <div class="field">
+                <label for="ldt-lamp-rendering">Lamp set 1 colour rendering</label>
+                <input id="ldt-lamp-rendering" v-model="colorRendering" type="text" />
+              </div>
+            </template>
             <div class="field">
               <label for="editor-field-5">[TESTLAB] Test Laboratory</label>
               <input id="editor-field-5" v-model="testlab" type="text" />
@@ -156,11 +203,41 @@ function handleApply() {
           </div>
         </fieldset>
 
+        <template v-if="ldt">
+          <fieldset class="editor-section">
+            <legend>Luminaire Body (mm)</legend>
+            <div class="form-grid">
+              <div v-for="(axis, index) in bodyAxes" :key="axis" class="field">
+                <label :for="`ldt-body-${index}`">Body {{ axis.toLowerCase() }}</label>
+                <input :id="`ldt-body-${index}`" v-model.number="bodyDimensionsMm[index]" type="number" min="0" step="any" />
+              </div>
+            </div>
+          </fieldset>
+          <fieldset class="editor-section">
+            <legend>Luminous Opening (mm)</legend>
+            <div class="form-grid">
+              <div class="field">
+                <label for="ldt-opening-length">Opening length / diameter</label>
+                <input id="ldt-opening-length" v-model.number="luminousArea.lengthMm" type="number" min="0" step="any" />
+              </div>
+              <div class="field">
+                <label for="ldt-opening-width">Opening width</label>
+                <input id="ldt-opening-width" v-model.number="luminousArea.widthMm" type="number" min="0" step="any" aria-describedby="ldt-opening-width-hint" />
+                <small id="ldt-opening-width-hint" class="field-hint">Use 0 for a circular opening.</small>
+              </div>
+              <div v-for="(plane, index) in cPlanes" :key="plane" class="field">
+                <label :for="`ldt-opening-height-${index}`">Opening height {{ plane }}</label>
+                <input :id="`ldt-opening-height-${index}`" v-model.number="luminousArea.heightsMm[index]" type="number" min="0" step="any" />
+              </div>
+            </div>
+          </fieldset>
+        </template>
+
         <!-- Luminous Dimensions -->
         <fieldset class="editor-section">
-          <legend>Luminous Dimensions & Scaling</legend>
+          <legend>{{ ldt ? "Intensity Scaling" : "Luminous Dimensions & Scaling" }}</legend>
           <div class="form-grid four-col">
-            <div class="field">
+            <template v-if="!ldt"><div class="field">
               <label for="editor-field-11">Length</label>
               <input id="editor-field-11" v-model.number="luminousLength" type="number" step="0.05" />
             </div>
@@ -175,7 +252,7 @@ function handleApply() {
             <div class="field">
               <label for="editor-field-14">Units</label>
               <ThemedSelect label="Units" v-model="unitsType" :options="[{label:'Feet',value:1},{label:'Metres',value:2}]" />
-            </div>
+            </div></template>
             <div class="field span-2">
               <label for="editor-field-15">Candela Array Scale Factor</label>
               <input id="editor-field-15" v-model.number="candelaScale" type="number" step="0.05" />
@@ -186,6 +263,7 @@ function handleApply() {
       </div>
 
       <div class="editor-footer">
+        <p v-if="error" class="editor-error" role="alert">{{ error }}</p>
         <button class="btn-cancel" @click="emit('close')">Cancel</button>
         <button class="btn-save" @click="handleApply">Apply</button>
       </div>
@@ -244,6 +322,7 @@ function handleApply() {
 }
 
 .editor-section {
+  min-width: 0;
   border: 1px solid var(--line-soft);
   border-radius: var(--control-radius);
   padding: 12px 14px;
@@ -308,7 +387,15 @@ function handleApply() {
   display: flex;
   justify-content: flex-end;
   gap: 10px;
+  flex-wrap: wrap;
   background: var(--well);
+}
+
+.editor-error {
+  flex-basis: 100%;
+  color: var(--danger, var(--text));
+  font-size: .8rem;
+  margin: 0;
 }
 
 .btn-cancel {

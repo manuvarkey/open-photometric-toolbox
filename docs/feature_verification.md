@@ -51,7 +51,7 @@ Source: [SPX Lighting LDT photometry](https://www.spx-lighting.com/en/ldt-photom
 
 ## Remaining limits and verification gaps
 
-- **IES-to-LDT export remains gated:** no independently validated generator for the ten LITG room-index direct ratios has been established. LDT sources retain supplied ratios; an export lacking them produces an actionable error. No guessed ratios or “unknown” zeros are written. This is the unresolved formula dependency from the plan, not an import limitation.
+- **IES-to-LDT export offers direct-ratio estimates:** when the source lacks ratios, the user selects a nominal spacing-to-height ratio and confirms use of the four-zone method taken from QLumEdit. LDT sources retain supplied ratios. The [comparison](direct_ratio_investigation.md#qlumedit-and-the-sll-four-zone-method) records the differences from reference files and the LiTG 3.5 validation gap.
 - Type A directional analysis and non-NONE IES tilt data are rejected explicitly. This change does not validate unrelated CU/UGR/roadway classifications against a complete standards certification suite.
 - The Linux native keyboard workflow now covers a Windows-1252 manufacturer LDT, Cartesian/plane selection, independently selected A/B sources, a real installed report family and native Print to File. The rendered one-page A4 PDF was inspected and `pdffonts` confirms DejaVu Serif embedding. Windows/macOS native font enumeration and PDF output have not been run here.
 - HTML references the chosen local font with a fallback; recipients need that installed family. Font bytes are not bundled in HTML. Browser discovery depends on Local Font Access support and explicit permission.
@@ -72,6 +72,12 @@ The reader now accepts and preserves the `Ityp = 0` point-source indicator docum
 
 Uniform candela scaling, multiplier changes and lamp-normalization edits refresh derived DFF/LOR metadata through a pure format-layer helper. Changed absolute photometry receives a new physical normalization flux, including relative/absolute transitions. Identity-only edits retain the supplied source metadata. Supplied direct ratios remain unchanged because these uniform edits preserve the angular distribution shape; arbitrary distribution editing is outside this helper's contract.
 
+The LDT editor exposes body dimensions, luminous opening dimensions, all four C-plane heights and the first lamp set's colour descriptors. The edit/save/reopen check follows the pattern taken from [QLumEdit's round-trip tests](https://github.com/cagrin/QLumEdit/blob/99961d23c9d24badd7179d5c175f415346353b38/tests/tst_ldtroundtrip.cpp). It uses a local synthetic fixture with distinct C-plane heights and a second lamp set and verifies that only the edited records change. The four heights are retained individually in LDT and in reports. The existing photometric calculation model still takes their maximum as its single luminous height.
+
+LDT reports include the measurement report identifier, record dimensions, first lamp set colour descriptors, and recorded downward flux fraction and light output ratio. The indoor report uses the actual 4H×8H calculation row and labels its UGR values as estimates.
+
+All 34 [QLumEdit LDT templates](https://github.com/cagrin/QLumEdit/tree/99961d23c9d24badd7179d5c175f415346353b38/sources/templates) passed an external import/export/reopen check for body dimensions, luminous opening dimensions, lamp sets, tilt, direct ratios, intensity conversion factor, downward flux fraction and light output ratio. The automated tests use the repository's [synthetic LDT fixtures](../tests/fixtures/ldt/README.md).
+
 Export rejects a light-output ratio above 100% before any save starts. Independent analytic fixture checks cover intensity, multiplier and lamp-flux edits, relative/absolute changes, immutable source metadata and parser/writer round trips. The browser editor-to-export check verifies refreshed metadata from an actual Apply action. The full eight-case UI matrix and production loading checks pass; the updated indoor PDF was rendered and inspected.
 
 ## GEstimator typography, ribbon and SVG interaction follow-up
@@ -88,7 +94,7 @@ Run the SVG interaction check against the development server with `node tests/sv
 
 ## Direct-ratio dependency clarified
 
-The [official LiTG 3.5 summary](https://www.litg.de/media/19228.3.5_Kurzfassung_Wirkunsgradverfahren) identifies a zonal-multiplier method for point-like sources and a strip method for linear sources. It assumes a defined distribution of luminaires in a rectangular room. This confirms why substituting `RCR = 5/k` into the existing IES approximation does not establish equivalence. The public summary does not supply the needed multipliers, strip rules or independent numerical cases. The [publisher catalogue](https://www.litg.de/Weiterbildung/LiTG-Publikationen.html) lists the full 1988 publication, ISBN 978-3-927787-01-8, with member-restricted download. No purchase or third-party contact was made. Generation remains gated until those definitions and reference cases are available; imported direct ratios continue to be preserved.
+The [official LiTG 3.5 summary](https://www.litg.de/media/19228.3.5_Kurzfassung_Wirkunsgradverfahren) describes point-source zonal multipliers and a linear-source strip method for a defined rectangular-room arrangement. The [publisher catalogue](https://www.litg.de/Weiterbildung/LiTG-Publikationen.html) lists the full 1988 publication, ISBN 978-3-927787-01-8. Its detailed multipliers, layouts and worked cases remain needed for LiTG validation. The tests exercise four-zone estimates with analytic C distributions, Type B conversion, source-ratio preservation and the export dialog.
 
 ## Reproduction
 
