@@ -32,8 +32,9 @@ function getCellColor(val: number): string {
           <span class="floor-badge">Effective Floor Cavity Reflectance: {{ Math.round(cu.floorReflectance * 100) }}%</span>
         </div>
         <div class="spacing-badges">
-          <span class="sc-badge">SC (Along 0°): <strong>{{ cu.spacingCriteria.along0 }}</strong></span>
-          <span class="sc-badge">SC (Across 90°): <strong>{{ cu.spacingCriteria.across90 }}</strong></span>
+          <span class="sc-badge">SC (Along 0°): <strong>{{ cu.spacingCriteria.along0 ?? "—" }}</strong></span>
+          <span class="sc-badge">SC (Across 90°): <strong>{{ cu.spacingCriteria.across90 ?? "—" }}</strong></span>
+          <span class="sc-badge">SC (Diagonal): <strong>{{ cu.spacingCriteria.diagonal ?? "—" }}</strong></span>
         </div>
       </div>
 

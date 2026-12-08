@@ -76,6 +76,27 @@ The LDT editor exposes body dimensions, luminous opening dimensions, all four C-
 
 LDT reports include the measurement report identifier, record dimensions, first lamp set colour descriptors, and recorded downward flux fraction and light output ratio. The indoor report uses the actual 4H×8H calculation row and labels its UGR values as estimates.
 
+## Indoor report comparison
+
+The report includes IES source and opening details, a grouped zonal lumen summary, labelled candela curves and an optional candela appendix. Zonal groups sum unrounded flux in the calculation engine. The appendix uses the current document’s angle grid and applies its candela multiplier.
+
+Spacing uses the work-plane equal-illuminance conditions in [ANSI/IES LS-6-20, Annex A.4](https://store.ies.org/product/lighting-science-calculation-of-light-and-its-effects/). The axial values come from pairs of luminaires and the diagonal value is the side spacing of a square array. Each luminaire uses its own direction in the photometric web. Average luminance uses intensity divided by projected luminous opening area as described in [IES LM-37-20](https://store.ies.org/product/lm-37-20-approved-method-ies-guide-for-determination-of-average-luminance-calculated-for-indoor-luminaires/). The implementation covers rectangular openings and flat or vertical circular and elliptical openings. Unavailable areas yield blank values. LDT calculations use the existing representative height.
+
+Six indoor reports supplied by the user were checked externally using their printed angle grids, candela values and luminous dimensions. The printed spacing values are compared in order 0° / 90° / diagonal.
+
+| Fixture | Supplied report | Toolbox |
+| --- | --- | --- |
+| Batten | 1.20 / 1.32 / 1.38 | 1.20 / 1.30 / 1.38 |
+| 2×2 panel | 1.26 / 1.32 / 1.30 | 1.24 / 1.32 / 1.30 |
+| Flat downlighter | 1.28 / 1.28 / 1.40 | 1.26 / 1.26 / 1.38 |
+| Inset downlighter | 1.18 / 1.18 / 1.26 | 1.17 / 1.17 / 1.24 |
+| Highbay WB | 1.62 / 1.60 / 1.42 | 1.61 / 1.60 / 1.42 |
+| Suspended WB | 1.42 / 1.42 / 1.18 | 1.41 / 1.41 / 1.16 |
+
+At 45° vertical, Batten luminance was 13,194 / 10,247 / 10,128 cd/m² for C0 / C45 / C90 versus 13,165 / 10,225 / 10,106 in the supplied report. The other reports differed by up to 6.5% using their printed dimensions. The original unrounded opening dimensions were unavailable for the check. The tests independently cover the analytical solution for a constant-intensity hemisphere and projected areas for rectangular and circular openings.
+
+Linux WebKitGTK was checked at default Fit in a 900 × 600 window with A4 output. The Batten CU table stays on one page with all 11 rows, and the candela appendix has a header on each page and preserves all 1,739 values in order. The proof uses the native WebKit print path and an isolated print-to-file destination.
+
 All 34 [QLumEdit LDT templates](https://github.com/cagrin/QLumEdit/tree/99961d23c9d24badd7179d5c175f415346353b38/sources/templates) passed an external import/export/reopen check for body dimensions, luminous opening dimensions, lamp sets, tilt, direct ratios, intensity conversion factor, downward flux fraction and light output ratio. The automated tests use the repository's [synthetic LDT fixtures](../tests/fixtures/ldt/README.md).
 
 Export rejects a light-output ratio above 100% before any save starts. Independent analytic fixture checks cover intensity, multiplier and lamp-flux edits, relative/absolute changes, immutable source metadata and parser/writer round trips. The browser editor-to-export check verifies refreshed metadata from an actual Apply action. The full eight-case UI matrix and production loading checks pass; the updated indoor PDF was rendered and inspected.

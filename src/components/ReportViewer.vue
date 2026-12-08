@@ -5,7 +5,11 @@ import { save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
 import { reportFontCSS } from "../services/systemFonts";
 import { polarPath } from "../utils/plotPaths";
+import { luminousOpeningShape } from "../core/indoorPhotometry";
+import { anglesFromDirection, directionFromAngles } from "../core/photometricSampling";
 import type { PhotometricData } from "../core/types";
+import "./reportPagination.css";
+import reportPaginationCSS from "./reportPagination.css?raw";
 
 const props = defineProps<{
   data: PhotometricData;
@@ -14,6 +18,7 @@ const props = defineProps<{
   fontScale: number;
   zoom: number | "fit";
   fontMessage: string;
+  includeCandelaAppendix: boolean;
 }>();
 
 const fontStyle = computed(() => reportFontCSS(props.fontFamily));
@@ -90,12 +95,15 @@ async function downloadHtmlReport() {
     .polar-summary-section { display: grid; grid-template-columns: 240px 1fr; gap: 16px; margin-bottom: 14px; }
     .polar-box { display: flex; flex-direction: column; align-items: center; }
     .report-polar-svg { width: 180px; height: 180px; }
+    .candela-appendix th, .candela-appendix td { text-align: right; }
     .cu-report-table th, .cu-report-table td { font-size: calc(var(--report-size-caption) * var(--report-font-scale, 1)); padding: 2px 3px; text-align: center; }
     .doc-footer { margin-top: 24px; border-top: 1px solid #cbd5e1; padding-top: 8px; font-size: calc(var(--report-size-caption) * var(--report-font-scale, 1)); color: #94a3b8; text-align: center; }
+    @media print { body { margin: 0; } }
+    ${reportPaginationCSS}
   </style>
 </head>
 <body>
-  ${element.innerHTML}
+  <main id="printable-report-content">${element.innerHTML}</main>
 </body>
 </html>`;
 
@@ -136,10 +144,45 @@ defineExpose({ printReport, downloadHtmlReport });
 const cx = 150;
 const cy = 150;
 const rMax = 120;
-const polarSvgPath = computed(() => polarPath(props.data, cx, cy, rMax));
+const peak = computed(() => props.data.calculated.maxCandela);
+const peakPlane = computed(() => {
+  const { photometricType } = props.data;
+  const { verticalAngle, horizontalAngle } = peak.value;
+  return photometricType === 1 ? horizontalAngle % 180
+    : anglesFromDirection(1, directionFromAngles(photometricType, verticalAngle, horizontalAngle)).horizontal % 180;
+});
+const polarTicks = [0.25, 0.5, 0.75, 1];
+const polarMaximum = computed(() => Math.max(1, peak.value.intensity));
+const polarSvgPath = computed(() => polarPath(props.data, cx, cy, rMax, polarMaximum.value));
+const peakSvgPath = computed(() => peakPlane.value > 0.0001
+  ? polarPath(props.data, cx, cy, rMax, polarMaximum.value, peakPlane.value) : "");
 const ldt = computed(() => props.data.eulumdat);
 const ldtLamp = computed(() => ldt.value?.lampSets[0]);
+const relative = computed(() => props.data.lumensPerLamp > 0);
+const opening = computed(() => {
+  const { luminousLength, luminousWidth, luminousHeight, unitsType } = props.data;
+  const shape = luminousOpeningShape(luminousLength, luminousWidth, luminousHeight);
+  const unit = unitsType === 1 ? "ft" : "m";
+  const circular = shape === "Circular" || shape === "Vertical cylinder";
+  const dimensions = [circular ? luminousWidth : luminousLength, luminousWidth, luminousHeight].map(Math.abs).join(" × ");
+  return { shape, dimensions, unit };
+});
 const ugrRoom = computed(() => props.data.calculated.ugrTable.rows.find(row => row.roomX === 4 && row.roomY === 8));
+const showCandelaAppendix = computed(() => props.reportType === "indoor" && props.includeCandelaAppendix);
+const candelaColumns = computed(() => showCandelaAppendix.value
+  ? Array.from({ length: Math.ceil(props.data.horizontalAngles.length / 8) }, (_, index) => ({
+    start: index * 8,
+    angles: props.data.horizontalAngles.slice(index * 8, (index + 1) * 8),
+  })) : []);
+// A bounded table fits on a page at the report's supported font scales.
+// Separate headers also work in WebKit, which drops automatic repeated headers.
+const candelaRows = computed(() => showCandelaAppendix.value
+  ? Array.from({ length: Math.ceil(props.data.verticalAngles.length / 24) }, (_, index) => ({
+    start: index * 24,
+    angles: props.data.verticalAngles.slice(index * 24, (index + 1) * 24),
+  })) : []);
+const angleText = (value: number) => String(Number(value.toFixed(2)));
+const candelaText = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3, useGrouping: false });
 </script>
 
 <template>
@@ -177,7 +220,9 @@ const ugrRoom = computed(() => props.data.calculated.ugrTable.rows.find(row => r
             <div class="meta-col">
               <div><strong>Total Lumens:</strong> {{ data.calculated.totalLuminaireLumens.toLocaleString() }} lm</div>
               <div><strong>Luminous Efficacy:</strong> {{ data.calculated.efficacyLER }} lm/W</div>
-              <div><strong>{{ ldt ? "Date / user" : "Test date" }}:</strong> {{ data.keywords["DATE"] || "—" }}</div>
+              <div v-if="ldt"><strong>Date / user</strong> {{ data.keywords.DATE || "—" }}</div>
+              <div v-else-if="data.keywords.ISSUEDATE"><strong>Issue date</strong> {{ data.keywords.ISSUEDATE }}</div>
+              <div v-else><strong>Test date</strong> {{ data.keywords.DATE || "—" }}</div>
             </div>
           </div>
         </header>
@@ -187,24 +232,30 @@ const ugrRoom = computed(() => props.data.calculated.ugrTable.rows.find(row => r
           <div class="polar-box">
             <div class="section-title">Candela Distribution Curve</div>
             <svg viewBox="0 0 300 300" class="report-polar-svg">
-              <circle :cx="cx" :cy="cy" :r="rMax" fill="none" stroke="#cbd5e1" />
-              <circle :cx="cx" :cy="cy" :r="rMax * 0.75" fill="none" stroke="#cbd5e1" stroke-dasharray="3,3" />
-              <circle :cx="cx" :cy="cy" :r="rMax * 0.5" fill="none" stroke="#cbd5e1" stroke-dasharray="3,3" />
-              <circle :cx="cx" :cy="cy" :r="rMax * 0.25" fill="none" stroke="#cbd5e1" stroke-dasharray="3,3" />
+              <circle v-for="tick in polarTicks" :key="tick" :cx="cx" :cy="cy" :r="rMax * tick" fill="none" stroke="#cbd5e1" :stroke-dasharray="tick === 1 ? undefined : '3,3'" />
               <line :x1="cx" y1="10" :x2="cx" y2="290" stroke="#cbd5e1" />
               <line x1="10" :y1="cy" x2="290" :y2="cy" stroke="#cbd5e1" />
               <path :d="polarSvgPath" fill="rgba(6, 182, 212, 0.25)" stroke="#0284c7" stroke-width="2" />
+              <path v-if="peakSvgPath" :d="peakSvgPath" fill="none" stroke="#9a3412" stroke-width="2" stroke-dasharray="5 3" />
+              <g fill="#334155" font-size="13">
+                <text v-for="tick in polarTicks" :key="tick" :x="cx + 6" :y="cy - rMax * tick - 3">{{ Math.round(polarMaximum * tick) }}</text>
+                <text :x="cx" y="292" text-anchor="middle">0°</text>
+                <text x="284" :y="cy - 6" text-anchor="end">90°</text>
+                <text :x="cx" y="17" text-anchor="middle">180°</text>
+              </g>
             </svg>
-            <div class="polar-caption">Max: {{ data.calculated.maxCandela.intensity }} cd @ V:{{ data.calculated.maxCandela.verticalAngle }}°, H:{{ data.calculated.maxCandela.horizontalAngle }}°</div>
+            <div class="polar-caption">C0° / C180° (solid) · Scale in cd</div>
+            <div v-if="peakSvgPath" class="polar-caption">Peak plane C{{ angleText(peakPlane) }}° / C{{ angleText(peakPlane + 180) }}° (dashed)</div>
+            <div class="polar-caption">Peak {{ peak.intensity }} cd · {{ data.photometricType === 2 ? 'Type B ' : '' }}V {{ peak.verticalAngle }}° · H {{ peak.horizontalAngle }}°</div>
           </div>
 
           <div class="summary-box">
             <div class="section-title">Photometric Summary Characteristics</div>
             <table class="report-table">
               <tbody>
-                <tr><td>Total Lamp Lumens:</td><td class="text-right">{{ data.calculated.totalLampLumens.toLocaleString() }} lm</td></tr>
+                <tr v-if="relative"><td>Total Lamp Lumens:</td><td class="text-right">{{ data.calculated.totalLampLumens.toLocaleString() }} lm</td></tr>
                 <tr><td>Total Luminaire Lumens:</td><td class="text-right"><strong>{{ data.calculated.totalLuminaireLumens.toLocaleString() }} lm</strong></td></tr>
-                <tr><td>Luminaire Efficiency:</td><td class="text-right">{{ data.calculated.efficiency }}%</td></tr>
+                <tr v-if="relative"><td>Luminaire Efficiency:</td><td class="text-right">{{ data.calculated.efficiency }}%</td></tr>
                 <tr><td>Downward Lumens:</td><td class="text-right">{{ data.calculated.downwardLumens.toLocaleString() }} lm ({{ Math.round((data.calculated.downwardLumens / (data.calculated.totalLuminaireLumens || 1)) * 100) }}%)</td></tr>
                 <tr><td>Upward Lumens:</td><td class="text-right">{{ data.calculated.upwardLumens.toLocaleString() }} lm ({{ Math.round((data.calculated.upwardLumens / (data.calculated.totalLuminaireLumens || 1)) * 100) }}%)</td></tr>
                 <tr><td>CIE Luminaire Classification:</td><td class="text-right"><strong>{{ data.calculated.cieClassification }}</strong></td></tr>
@@ -250,6 +301,40 @@ const ugrRoom = computed(() => props.data.calculated.ugrTable.rows.find(row => r
 
         <!-- 1. INDOOR REPORT DETAILS -->
         <template v-if="reportType === 'indoor'">
+          <div :class="{ 'grid-2': data.fileFormat === 'IES' }">
+            <section class="doc-section" v-if="data.fileFormat === 'IES'">
+              <div class="section-title">IES Source Details</div>
+              <table class="report-table">
+                <tbody>
+                  <tr v-if="data.keywords.TEST"><th scope="row">Test identifier</th><td>{{ data.keywords.TEST }}</td></tr>
+                  <tr>
+                    <th scope="row">Photometry</th>
+                    <td>{{ relative ? 'Relative' : 'Absolute' }} · {{ data.lampCount }} {{ data.lampCount === 1 ? 'lamp' : 'lamps' }}<template v-if="relative"> · {{ data.lumensPerLamp }} lm per lamp</template></td>
+                  </tr>
+                  <tr><th scope="row">Ballast factor</th><td>{{ data.ballastFactor }}</td></tr>
+                  <tr>
+                    <th scope="row">Luminous opening (L × W × H)</th>
+                    <td><template v-if="opening.shape">{{ opening.shape }} · </template>{{ opening.dimensions }} {{ opening.unit }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </section>
+
+            <section class="doc-section">
+              <div class="section-title">Zonal Lumen Summary</div>
+              <table class="report-table">
+                <thead><tr><th>Vertical zone</th><th class="text-right">Lumens</th><th v-if="relative" class="text-right">% Lamp</th><th class="text-right">% Luminaire</th></tr></thead>
+                <tbody>
+                  <tr v-for="zone in data.calculated.zonalSummary" :key="zone.range">
+                    <td>{{ zone.range }}</td><td class="text-right">{{ zone.lumens.toLocaleString() }}</td>
+                    <td v-if="relative" class="text-right">{{ zone.percentTotal.toFixed(1) }}</td>
+                    <td class="text-right">{{ zone.percentLuminaire.toFixed(1) }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </section>
+          </div>
+
           <!-- Coefficients of Utilization Summary -->
           <section class="doc-section">
             <div class="section-title">Coefficients of Utilization (Zonal Cavity Method) — Effective Floor Cavity 20%</div>
@@ -302,6 +387,7 @@ const ugrRoom = computed(() => props.data.calculated.ugrTable.rows.find(row => r
           <div class="grid-2">
             <section class="doc-section">
               <div class="section-title">Average Luminance Data (cd/m²)</div>
+              <p v-if="data.calculated.luminanceTable.every(row => row.cd0 === null)">Luminous opening area unavailable for calculation.</p>
               <table class="report-table">
                 <thead>
                   <tr>
@@ -314,9 +400,9 @@ const ugrRoom = computed(() => props.data.calculated.ugrTable.rows.find(row => r
                 <tbody>
                   <tr v-for="lum in data.calculated.luminanceTable" :key="lum.angle">
                     <td>{{ lum.angle }}°</td>
-                    <td class="text-right">{{ lum.cd0.toLocaleString() }}</td>
-                    <td class="text-right">{{ lum.cd45.toLocaleString() }}</td>
-                    <td class="text-right">{{ lum.cd90.toLocaleString() }}</td>
+                    <td class="text-right">{{ lum.cd0?.toLocaleString() ?? "—" }}</td>
+                    <td class="text-right">{{ lum.cd45?.toLocaleString() ?? "—" }}</td>
+                    <td class="text-right">{{ lum.cd90?.toLocaleString() ?? "—" }}</td>
                   </tr>
                 </tbody>
               </table>
@@ -326,14 +412,30 @@ const ugrRoom = computed(() => props.data.calculated.ugrTable.rows.find(row => r
               <div class="section-title">Spacing Criteria & Glare</div>
               <table class="report-table">
                 <tbody>
-                  <tr><td>Spacing Criterion (Along 0°):</td><td class="text-right"><strong>{{ data.calculated.cuTable.spacingCriteria.along0 }}</strong></td></tr>
-                  <tr><td>Spacing Criterion (Across 90°):</td><td class="text-right"><strong>{{ data.calculated.cuTable.spacingCriteria.across90 }}</strong></td></tr>
+                  <tr><td>Spacing Criterion (0°–180°)</td><td class="text-right"><strong>{{ data.calculated.cuTable.spacingCriteria.along0?.toFixed(2) ?? "—" }}</strong></td></tr>
+                  <tr><td>Spacing Criterion (90°–270°)</td><td class="text-right"><strong>{{ data.calculated.cuTable.spacingCriteria.across90?.toFixed(2) ?? "—" }}</strong></td></tr>
+                  <tr><td>Spacing Criterion (Diagonal)</td><td class="text-right"><strong>{{ data.calculated.cuTable.spacingCriteria.diagonal?.toFixed(2) ?? "—" }}</strong></td></tr>
                   <tr><td>Estimated UGR (Crosswise 4H×8H)</td><td class="text-right">{{ ugrRoom?.crosswise.ugr70_50_20 ?? "—" }}</td></tr>
                   <tr><td>Estimated UGR (Endwise 4H×8H)</td><td class="text-right">{{ ugrRoom?.endwise.ugr70_50_20 ?? "—" }}</td></tr>
                 </tbody>
               </table>
             </section>
           </div>
+          <section v-if="showCandelaAppendix" class="doc-section candela-appendix">
+            <div class="section-title">Candela Tabulation</div>
+            <p>Document angles ({{ data.photometricType === 1 ? 'Type C' : 'Type B' }}). Rows are vertical angles and columns are horizontal angles. Values are in cd.</p>
+            <template v-for="planes in candelaColumns" :key="planes.start">
+              <table v-for="rows in candelaRows" :key="rows.start" class="report-table">
+                <thead><tr><th scope="col">V / H</th><th scope="col" v-for="angle in planes.angles" :key="angle">{{ angle }}°</th></tr></thead>
+                <tbody>
+                  <tr v-for="(angle, row) in rows.angles" :key="angle">
+                    <th scope="row">{{ angle }}°</th>
+                    <td v-for="(plane, column) in planes.angles" :key="plane">{{ candelaText.format(data.candela[planes.start + column][rows.start + row] * data.multiplier) }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </template>
+          </section>
         </template>
 
         <!-- 2. ROADWAY REPORT DETAILS -->

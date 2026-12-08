@@ -504,6 +504,7 @@ input, button, select, textarea, [role="combobox"], [tabindex]:focus-visible { f
   .canvas-container,
   .reports-root,
   .paper-container {
+    display: block !important;
     background: #ffffff !important;
     color: #18181b !important;
     padding: 0 !important;
@@ -531,7 +532,6 @@ input, button, select, textarea, [role="combobox"], [tabindex]:focus-visible { f
   }
 
   #app { zoom: 1 !important; }
-  .paper-container { display: block !important; }
 
   .report-table {
     border-collapse: collapse !important;

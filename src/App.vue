@@ -75,6 +75,7 @@ const reportZoomOptions = [
   ...[50, 75, 100, 125, 150, 200].map(value => ({ label: `${value}%`, value })),
 ];
 const reportFontScale = ref(100);
+const includeCandelaAppendix = ref(false);
 const reportFontScaleOptions = [80, 90, 100, 110, 120, 130].map(value => ({ label: `${value}%`, value }));
 async function loadReportFonts() {
   reportFontsLoading.value = true;
@@ -661,6 +662,7 @@ onBeforeUnmount(() => {
             <label class="report-font-field">Report Font <ThemedSelect label="Report Font" v-model="reportFont" :options="reportFontOptions" :title="reportFont === 'system-ui' ? 'System default' : reportFont" filter /></label>
             <label>Font Scale <ThemedSelect label="Report Font Scale" v-model="reportFontScale" :options="reportFontScaleOptions" /></label>
             <label>Report Zoom <ThemedSelect label="Report Zoom" v-model="reportZoom" :options="reportZoomOptions" /></label>
+            <label v-if="reportType === 'indoor'"><input v-model="includeCandelaAppendix" type="checkbox" /> Candela appendix</label>
           </div>
           <small>Preview</small>
         </div>
@@ -849,6 +851,7 @@ onBeforeUnmount(() => {
             :font-scale="reportFontScale / 100"
             :report-type="reportType"
             :zoom="reportZoom"
+            :include-candela-appendix="includeCandelaAppendix"
             :font-message="reportFontMessage"
           />
 

@@ -3,13 +3,13 @@ import type {
   CIEClassificationDetails,
   CUTable,
   FloodlightClassification,
-  LuminanceRow,
   PhotometricCalculations,
   RoadwayClassification,
   UGRTableData,
   UGRTableRow,
   ZonalLumenZone,
 } from "./types";
+import { computeAverageLuminance, computeSpacingCriteria } from "./indoorPhotometry";
 import { anglesFromDirection, createCandelaSampler, createFluxIntegrator, directionFromAngles } from "./photometricSampling";
 
 /**
@@ -22,7 +22,7 @@ export function computeCUTable(
   downwardLumens: number,
   upwardLumens: number,
   lampLumens: number, // Rated lamp flux, or emitted flux for absolute photometry.
-  spacingCriteria = { along0: 1.25, across90: 1.25 }
+  spacingCriteria: CUTable["spacingCriteria"] = { along0: null, across90: null, diagonal: null }
 ): CUTable {
   const floorReflectance = 0.20; // Standard 20% effective floor cavity
   const pctDown = lampLumens > 0 ? downwardLumens / lampLumens : 0.0;
@@ -212,13 +212,19 @@ export function computePhotometrics(
   const efficiency = totalLampLumens > 0 ? (totalLuminaireLumens / totalLampLumens) * 100 : 100;
   const efficacyLER = inputWatts > 0 ? totalLuminaireLumens / inputWatts : 0;
 
-  const zonalResults: ZonalLumenZone[] = zoneLumens.map((lums, idx) => ({
-    name: `Zone ${zoneBounds[idx]}-${zoneBounds[idx + 1]}°`,
-    range: `${zoneBounds[idx]}° - ${zoneBounds[idx + 1]}°`,
-    lumens: Math.round(lums * 10) / 10,
-    percentTotal: totalLampLumens > 0 ? Math.round((lums / totalLampLumens) * 1000) / 10 : 0,
-    percentLuminaire: totalLuminaireLumens > 0 ? Math.round((lums / totalLuminaireLumens) * 1000) / 10 : 0,
-  }));
+  function zonalResult(start: number, end: number, lumens: number): ZonalLumenZone {
+    return {
+      name: `Zone ${start}-${end}°`,
+      range: `${start}° - ${end}°`,
+      lumens: Math.round(lumens * 10) / 10,
+      percentTotal: totalLampLumens > 0 ? Math.round((lumens / totalLampLumens) * 1000) / 10 : 0,
+      percentLuminaire: totalLuminaireLumens > 0 ? Math.round((lumens / totalLuminaireLumens) * 1000) / 10 : 0,
+    };
+  }
+  const zonalResults = zoneLumens.map((lumens, index) => zonalResult(zoneBounds[index], zoneBounds[index + 1], lumens));
+  const zonalSummary = [[0, 30], [0, 60], [0, 90], [90, 120], [90, 150], [90, 180], [0, 180]].map(([start, end]) =>
+    zonalResult(start, end, zoneLumens.slice(start / 10, end / 10).reduce((sum, zone) => sum + zone, 0)));
+
 
   // 3. CIE Luminaire Classification & CIE Flux Code (CIE 97 / EN 13032 / DIN 5040)
   function integrateSubZone(startDeg: number, endDeg: number): number {
@@ -469,30 +475,8 @@ export function computePhotometrics(
     totalEfficiency: Math.round(efficiency),
   };
 
-  // 7. Luminance Table (cd/m^2 across 45, 55, 65, 75, 85 deg)
-  const toM = unitsType === 1 ? 0.3048 : 1.0;
-  const lM = Math.max(0.1, luminousLength * toM);
-  const wM = Math.max(0.1, luminousWidth * toM);
-  const hM = Math.max(0.0, luminousHeight * toM);
-  const angles = [45, 55, 65, 75, 85];
-  const h0Idx = 0;
-  const h45Idx = horizontalAngles.findIndex((a) => Math.abs(a - 45) < 8) >= 0 ? horizontalAngles.findIndex((a) => Math.abs(a - 45) < 8) : 0;
-  const h90Idx = horizontalAngles.findIndex((a) => Math.abs(a - 90) < 8) >= 0 ? horizontalAngles.findIndex((a) => Math.abs(a - 90) < 8) : 0;
-
-  function getIntensity(vDeg: number, hIdx: number): number {
-    return sample(vDeg, horizontalAngles[hIdx]);
-  }
-
-  const luminanceTable: LuminanceRow[] = angles.map((ang) => {
-    const rad = (ang * Math.PI) / 180;
-    const projArea = Math.max(0.01, lM * wM * Math.cos(rad) + (lM * hM + wM * hM) * Math.sin(rad));
-    return {
-      angle: ang,
-      cd0: Math.round(getIntensity(ang, h0Idx) / projArea),
-      cd45: Math.round(getIntensity(ang, h45Idx) / projArea),
-      cd90: Math.round(getIntensity(ang, h90Idx) / projArea),
-    };
-  });
+  const toM = unitsType === 1 ? 0.3048 : 1;
+  const luminanceTable = computeAverageLuminance(sample, luminousLength * toM, luminousWidth * toM, luminousHeight * toM);
 
   // 8. UGR Table (CIE 117-1995 19 standard room configurations)
   const baseUGR = downwardLumens > 0 ? 8 * Math.log10(Math.max(1, maxIntensity / (downwardLumens / 100))) + 8 : 10;
@@ -523,36 +507,12 @@ export function computePhotometrics(
     rows: ugrTableRows,
   };
 
-  // 9. Spacing Criteria & Coefficients of Utilization (CU) Zonal Cavity Table
-  let sc0 = 1.25;
-  let sc90 = 1.25;
-  const nadir = sample(0, 0);
-  if (nadir > 0) {
-    const halfNadir = nadir * 0.5;
-    for (let v = 1; v < numV; v++) {
-      if ((candela[0]?.[v] ?? 0) * multiplier <= halfNadir) {
-        const rad = (verticalAngles[v] * Math.PI) / 180;
-        sc0 = Math.round(2 * Math.tan(rad) * 100) / 100;
-        break;
-      }
-    }
-    const h90Idx = horizontalAngles.findIndex((a) => a === 90);
-    const planeH90 = h90Idx >= 0 ? candela[h90Idx] : candela[0];
-    for (let v = 1; v < numV; v++) {
-      if ((planeH90?.[v] ?? 0) * multiplier <= halfNadir) {
-        const rad = (verticalAngles[v] * Math.PI) / 180;
-        sc90 = Math.round(2 * Math.tan(rad) * 100) / 100;
-        break;
-      }
-    }
-  }
-
   const cuTable = computeCUTable(
     zoneLumens.slice(0, 9),
     downwardLumens,
     upwardLumens,
     totalLampLumens,
-    { along0: Math.max(0.5, Math.min(2.5, sc0)), across90: Math.max(0.5, Math.min(2.5, sc90)) }
+    computeSpacingCriteria(sample)
   );
 
   return {
@@ -568,6 +528,7 @@ export function computePhotometrics(
       horizontalAngle: maxH,
     },
     zonalLumens: zonalResults,
+    zonalSummary,
     bugRating,
     cuTable,
     roadwayClassification,

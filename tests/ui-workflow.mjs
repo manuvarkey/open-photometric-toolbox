@@ -3,10 +3,17 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 const output=process.env.PHOTOMETRIC_ARTIFACTS ?? '/tmp/photometric-ui-checks';await fs.mkdir(output,{recursive:true});
+const testPort=process.env.PHOTOMETRIC_TEST_PORT ?? "1420";
+const testUrl="http://127.0.0.1:"+testPort;
 let server;
-try{await fetch('http://127.0.0.1:1420');}catch{server=spawn(process.execPath,['node_modules/vite/bin/vite.js','--host','127.0.0.1'],{stdio:['ignore','pipe','inherit']});await new Promise((resolve,reject)=>{server.stdout.on('data',d=>{if(d.toString().includes('Local:'))resolve()});server.on('exit',c=>reject(new Error('Vite exited '+c)));});}
+try{await fetch(testUrl);}catch{server=spawn(process.execPath,['node_modules/vite/bin/vite.js','--host','127.0.0.1','--port',testPort],{stdio:['ignore','pipe','inherit']});await new Promise((resolve,reject)=>{server.stdout.on('data',d=>{if(d.toString().includes('Local:'))resolve()});server.on('exit',c=>reject(new Error('Vite exited '+c)));});}
 const browser=await chromium.launch({executablePath:process.env.PHOTOMETRIC_CHROMIUM||undefined,headless:true,args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 const errors=[],matrix=[],checks=[];
+async function printPdf(page,name){
+ await page.emulateMedia({media:'print'});
+ try{await page.pdf({path:output+'/'+name+'.pdf',format:'A4',printBackground:true});}
+ finally{await page.emulateMedia({media:'screen'});}
+}
 async function choose(p,label,option){await p.getByRole('combobox',{name:label,exact:true}).click();const list=p.getByRole('combobox',{name:label,exact:true});const id=await list.getAttribute('aria-controls');await p.locator('[id="'+id+'"]').getByRole('option',{name:option,exact:typeof option==='string'}).click();await p.locator('[id="'+id+'"]').waitFor({state:'detached'});}
 async function command(p,name){const button=p.getByRole('button',{name,exact:true});if(!await button.first().isVisible())await p.locator('.compact-commands summary').filter({hasText:'More'}).click();await button.filter({visible:true}).click();}
 async function layout(p,name){
@@ -18,7 +25,7 @@ async function layout(p,name){
 }
 try{
  for(const [width,height] of [[1400,900],[900,600]])for(const theme of ['dark','light'])for(const scale of ['100%','130%']){
-  const p=await browser.newPage({viewport:{width,height}});p.on('pageerror',error=>errors.push(error.message));await p.goto('http://127.0.0.1:1420');await p.locator('.three-canvas canvas').waitFor();
+  const p=await browser.newPage({viewport:{width,height}});p.on('pageerror',error=>errors.push(error.message));await p.goto(testUrl);await p.locator('.three-canvas canvas').waitFor();
   const currentTheme=await p.locator('html').getAttribute('data-theme');
   if(theme!==currentTheme){await p.getByText('Display',{exact:true}).click();await p.getByRole('button',{name:`Theme: ${currentTheme==='dark'?'Dark':'Light'}`,exact:true}).click();}
   await p.getByText('Display',{exact:true}).click();await choose(p,'UI Scale',scale);await p.keyboard.press('Escape');
@@ -39,7 +46,7 @@ try{
   }
   matrix.push(id);await p.close();console.log('Layout',id);
  }
- const p=await browser.newPage({viewport:{width:900,height:600}});p.on('pageerror',error=>errors.push(error.message));await p.goto('http://127.0.0.1:1420');await p.locator('.three-canvas canvas').waitFor();
+ const p=await browser.newPage({viewport:{width:900,height:600}});p.on('pageerror',error=>errors.push(error.message));await p.goto(testUrl);await p.locator('.three-canvas canvas').waitFor();
  await p.getByText('Display',{exact:true}).click();await choose(p,'UI Scale','90%');await p.getByText('Scale: 90%',{exact:true}).waitFor();
  if(!await p.getByRole('combobox',{name:'UI Scale',exact:true}).isVisible())await p.getByText('Display',{exact:true}).click();
  await choose(p,'UI Scale','100%');await p.keyboard.press('Escape');
@@ -108,10 +115,21 @@ try{
  await p.getByRole('separator',{name:'Resize Luminaire Inspector'}).press('End');
  await p.waitForFunction(fitZoom=>Number(getComputedStyle(document.querySelector('.report-paper')).zoom)<fitZoom,fitZoom);
  await p.getByRole('separator',{name:'Resize Luminaire Inspector'}).press('Home');
+ assert.match(await p.getByRole('combobox',{name:'Report Zoom',exact:true}).innerText(),/Fit/);
+ assert.ok(await p.locator('.paper-container').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Fit must show the entire report width');
+ await p.emulateMedia({media:'print'});
+ assert.equal(await p.locator('.report-paper').evaluate(el=>getComputedStyle(el).zoom),'1');
+ assert.equal(await p.locator('.canvas-container').evaluate(el=>getComputedStyle(el).display),'block');
+ assert.equal(await p.locator('.cu-report-table').evaluate(el=>getComputedStyle(el).breakInside),'avoid');
+ await printPdf(p,'indoor-default-fit');
+ checks.push('Default Fit preview stays within the viewport and prints complete tables');
  await choose(p,'Report Zoom','150%');assert.equal(await p.locator('.report-paper').evaluate(el=>getComputedStyle(el).zoom),'1.5');
  await choose(p,'Report Font Scale','120%');
  const paper=p.locator('.report-paper');assert.equal(await paper.evaluate(el=>getComputedStyle(el).fontSize),'13.2px');assert.equal(await paper.evaluate(el=>getComputedStyle(el).zoom),'1.5');
- await p.emulateMedia({media:'print'});assert.equal(await paper.evaluate(el=>getComputedStyle(el).zoom),'1');assert.equal(await paper.evaluate(el=>getComputedStyle(el).fontSize),'13.2px');await p.emulateMedia({media:'screen'});
+ await p.emulateMedia({media:'print'});assert.equal(await paper.evaluate(el=>getComputedStyle(el).zoom),'1');assert.equal(await paper.evaluate(el=>getComputedStyle(el).fontSize),'13.2px');
+ assert.equal(await paper.evaluate(el=>getComputedStyle(el).display),'block');
+ assert.equal(await paper.locator('.doc-section').first().evaluate(el=>getComputedStyle(el).breakInside),'avoid');
+ await p.emulateMedia({media:'screen'});
  for(const type of ['Indoor','Roadway','Floodlight']){
   await p.getByRole('group',{name:'Report Type',exact:true}).getByRole('button',{name:type,exact:true}).click();
   download=p.waitForEvent('download');await p.getByRole('button',{name:'Export HTML Report',exact:true}).click();
@@ -120,16 +138,45 @@ try{
   assert.match(text,/10 \/ 42\.75 \/ 30 \/ 40 mm/);assert.match(text,/tw\/6500/);assert.match(text,/1B\/86/);
   assert.doesNotMatch(text,/Optical Testing Lab|2024-05-15/);
   if(type==='Indoor'){
+   assert.match(text,/Zonal Lumen Summary/);assert.match(text,/Spacing Criterion \(Diagonal\)/);
+   assert.match(text,/C0° \/ C180° \(solid\)/);assert.doesNotMatch(text,/Candela Tabulation/);
    const expected=await p.evaluate(async()=>{
     const {parseEULUMDAT}=await import('/src/core/eulumdatConverter.ts');
     const room=parseEULUMDAT(await (await fetch('/tests/fixtures/ldt/symmetry-3.ldt')).text()).calculated.ugrTable.rows.find(row=>row.roomX===4&&row.roomY===8);
     return room.crosswise.ugr70_50_20;
    });
    assert.equal(Number(await p.getByRole('row').filter({hasText:'Estimated UGR (Crosswise 4H×8H)'}).locator('td').last().innerText()),expected);
+   await p.getByRole('checkbox',{name:'Candela appendix',exact:true}).check();
+   const appendix=p.locator('.candela-appendix');await appendix.waitFor();
+   assert.equal(await appendix.locator('tbody td').first().innerText(),'50');
+   const appendixDownload=p.waitForEvent('download');await p.getByRole('button',{name:'Export HTML Report',exact:true}).click();
+   const appendixHtml=await fs.readFile(await(await appendixDownload).path(),'utf8');assert.match(appendixHtml,/Candela Tabulation/);
+   const standalone=await browser.newPage();
+   try {
+    await standalone.setContent(appendixHtml);
+    await standalone.emulateMedia({media:'print'});
+    const table=standalone.locator('.candela-appendix');
+    assert.equal(await table.evaluate(el=>getComputedStyle(el).breakBefore),'page');
+    assert.equal(await table.locator('thead').first().evaluate(el=>getComputedStyle(el).display),'table-header-group');
+    assert.equal(await table.locator('tbody tr').first().evaluate(el=>getComputedStyle(el).breakInside),'avoid');
+    await printPdf(standalone,'standalone-indoor-appendix');
+   } finally {await standalone.close();}
+   await p.getByRole('checkbox',{name:'Candela appendix',exact:true}).uncheck();
   }
-  await p.pdf({path:output+'/'+type.toLowerCase()+'.pdf',format:'A4',printBackground:true});
+  await printPdf(p,type.toLowerCase());
  }
  checks.push('LDT report exports include edited geometry, lamp data and measurement report');
+ const iesContent=(await p.evaluate(async()=>{
+  const {COMMERCIAL_DOWNLIGHT_IES}=await import('/src/core/samples.ts');return COMMERCIAL_DOWNLIGHT_IES;
+ })).replace('[TEST] LAB-SAMPLE-01','[TEST] IES-SOURCE-CHECK\n[ISSUEDATE] 2026-01-01');
+ await p.locator('input[type=file]').first().setInputFiles({name:'report-ies.ies',mimeType:'text/plain',buffer:Buffer.from(iesContent)});
+ await p.getByRole('group',{name:'Report Type',exact:true}).getByRole('button',{name:'Indoor',exact:true}).click();
+ const iesPaper=p.locator('.report-paper');await iesPaper.getByText('IES-SOURCE-CHECK',{exact:true}).waitFor();
+ assert.match(await iesPaper.innerText(),/Issue date 2026-01-01/);
+ assert.match(await iesPaper.innerText(),/Relative · 1 lamp · 4200 lm per lamp/);
+ assert.match(await iesPaper.innerText(),/Rectangular · 0\.2 × 0\.2 × 0 m/);
+ checks.push('Indoor reports show IES source details and offer an optional candela appendix');
+ await printPdf(p,'indoor-ies');
  // Manufacturer identifiers may contain long strings without spaces.
  const longMetadata=(await fs.readFile('tests/fixtures/ldt/symmetry-3.ldt','utf8')).replace('Test LED','Luminaire_Manufacturer_Model_'.repeat(8));
  await p.locator('input[type=file]').first().setInputFiles({name:'long-metadata.ldt',mimeType:'text/plain',buffer:Buffer.from(longMetadata)});await p.waitForFunction(()=>document.querySelector('.file-name')?.textContent.includes('long-metadata.ldt'));
@@ -147,6 +194,6 @@ try{
   await command(p,'New Luminaire');await p.getByRole('dialog').waitFor();await p.getByRole('button').filter({has:p.getByText(preset,{exact:true})}).click();await p.getByRole('button',{name:'Create & Load Luminaire',exact:true}).click();await p.getByRole('dialog').waitFor({state:'detached'});assert.doesNotMatch(await p.locator('.status-bar').innerText(),/error|failed/i);
  }
  checks.push('Preset creation including genuine Type B floodlight');
- const denied=await browser.newPage();await denied.goto('http://127.0.0.1:1420');await denied.evaluate(()=>{window.queryLocalFonts=async()=>{throw new Error('Font permission denied')}});await denied.getByRole('tab',{name:'Reports',exact:true}).click();await denied.getByRole('button',{name:'Load system fonts',exact:true}).click();await denied.getByText('Font permission denied',{exact:true}).waitFor();assert.match(await denied.getByRole('combobox',{name:'Report Font',exact:true}).innerText(),/System default/);await denied.close();checks.push('Browser font permission denial preserves default');
+ const denied=await browser.newPage();await denied.goto(testUrl);await denied.evaluate(()=>{window.queryLocalFonts=async()=>{throw new Error('Font permission denied')}});await denied.getByRole('tab',{name:'Reports',exact:true}).click();await denied.getByRole('button',{name:'Load system fonts',exact:true}).click();await denied.getByText('Font permission denied',{exact:true}).waitFor();assert.match(await denied.getByRole('combobox',{name:'Report Font',exact:true}).innerText(),/System default/);await denied.close();checks.push('Browser font permission denial preserves default');
  assert.deepEqual(errors,[]);await fs.writeFile(output+'/ui-results.json',JSON.stringify({matrix,checks,errors},null,2));console.log('UI workflow checks passed.');
 }finally{await browser.close();server?.kill();}

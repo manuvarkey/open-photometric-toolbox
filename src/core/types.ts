@@ -99,8 +99,9 @@ export interface CUTable {
   columns: Array<{ cc: number; w: number; label: string; key: string }>;
   rows: CURow[]; // RCR 0..10
   spacingCriteria: {
-    along0: number;
-    across90: number;
+    along0: number | null;
+    across90: number | null;
+    diagonal: number | null;
   };
 }
 
@@ -131,9 +132,9 @@ export interface FloodlightClassification {
 
 export interface LuminanceRow {
   angle: number; // 45, 55, 65, 75, 85 deg
-  cd0: number; // cd/m^2 along 0 deg
-  cd45: number; // cd/m^2 along 45 deg
-  cd90: number; // cd/m^2 along 90 deg
+  cd0: number | null; // cd/m^2 along 0 deg
+  cd45: number | null; // cd/m^2 along 45 deg
+  cd90: number | null; // cd/m^2 along 90 deg
 }
 
 export interface UGRTableRow {
@@ -178,6 +179,7 @@ export interface PhotometricCalculations {
     horizontalAngle: number;
   };
   zonalLumens: ZonalLumenZone[];
+  zonalSummary: ZonalLumenZone[];
   bugRating: BUGRating;
   cuTable: CUTable;
   roadwayClassification: RoadwayClassification;

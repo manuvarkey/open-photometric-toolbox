@@ -1,0 +1,62 @@
+@media print {
+  @page { margin: 10mm; }
+
+  #printable-report-content {
+    display: block;
+    overflow: visible;
+  }
+
+  #printable-report-content .doc-header,
+  #printable-report-content .polar-summary-section,
+  #printable-report-content .grid-2,
+  #printable-report-content .doc-section:not(.candela-appendix),
+  #printable-report-content .report-table {
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+
+  #printable-report-content .section-title {
+    page-break-after: avoid;
+    break-after: avoid;
+  }
+
+  #printable-report-content .report-table thead { display: table-header-group; }
+  #printable-report-content .report-table tr {
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+
+  #printable-report-content .cu-report-table,
+  #printable-report-content .candela-appendix .report-table {
+    table-layout: fixed;
+  }
+
+  #printable-report-content .report-table th,
+  #printable-report-content .report-table td {
+    padding-block: 2px;
+    overflow-wrap: anywhere;
+  }
+
+  #printable-report-content .grid-2 {
+    display: table;
+    width: 100%;
+    table-layout: fixed;
+    margin-bottom: 8px;
+  }
+
+  #printable-report-content .grid-2 > .doc-section {
+    display: table-cell;
+    vertical-align: top;
+  }
+
+  #printable-report-content .grid-2 > .doc-section + .doc-section { padding-inline-start: 14px; }
+
+  #printable-report-content .candela-appendix {
+    page-break-before: always;
+    break-before: page;
+  }
+
+  #printable-report-content .report-polar-svg { width: 150px; height: 150px; }
+  #printable-report-content .doc-section { margin-bottom: 8px; }
+  #printable-report-content .doc-footer { margin-top: 0; padding-top: 4px; }
+}
